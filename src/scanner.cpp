@@ -1,180 +1,201 @@
-#include "scanner.hpp"
+#include "Scanner.hpp"
+#include "Errors.hpp"
+#include <unordered_map>
 
-#include <iostream>
-#include <string>
-#include <ctype.h>
-
-void Scanner::scan_token(char ch, int line){
-    if (char_to_type.find(ch) != char_to_type.end()){
-        add_token(char_to_type[ch], std::string(1, ch), line);
-    } else {
-        add_lexical_error(std::string(1, ch), line);
-    }
+static bool isDigit(char c) {
+    return c >= '0' && c <= '9';
 }
 
-std::string Scanner::string_literals(std::string file, int index, int *new_idx){
-    int start = index + 1;
-    int idx = 0;
-    std::string str;
-
-    while (file[start] != '\0') {
-        if (file[start] == '"') {
-            *new_idx = start + 1;
-            return str;
-        } else {
-            str += file[start++];
-        }
-    }
-    return std::string();
+static bool isAlpha(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-bool Scanner::scan_double_char(char ch, char next_ch, int line){
-    std::string op;
-    op += ch + next_ch;
-
-    if (op == "//"){ // Comment
-        return true;
-    }
-
-    if (assignment_op.find(op) != assignment_op.end()){
-        add_token(assignment_op[op], "op", line);
-        return true;
-    }
-    return false;
+static bool isWordStart(char c) {
+    return isAlpha(c) || c == '_';
 }
 
-void Scanner::handle_characters(std::string file){
-    int line = 1;
-    bool comment = false;
-    for (int i=0; i<file.size(); i++){
-        if (file[i] == ' ' || file[i] == '\t' || file[i] == '\r'){
-            continue; // skip whitespace
-        }
+static bool isWordChar(char c) {
+    return isWordStart(c) || isDigit(c);
+}
 
-        if (file[i] == '\n'){
-            comment = false;
-            line++;
-            continue;
-        }
+static const std::unordered_map<std::string, TokenType> KEYWORDS = {
+    {"and", TokenType::AND},
+    {"class", TokenType::CLASS},
+    {"else", TokenType::ELSE},
+    {"false", TokenType::FALSE},
+    {"for", TokenType::FOR},
+    {"fun", TokenType::FUN},
+    {"if", TokenType::IF},
+    {"nil", TokenType::NIL},
+    {"or", TokenType::OR},
+    {"print", TokenType::PRINT},
+    {"return", TokenType::RETURN},
+    {"super", TokenType::SUPER},
+    {"this", TokenType::THIS},
+    {"true", TokenType::TRUE},
+    {"var", TokenType::VAR},
+    {"while", TokenType::WHILE}
+};
 
-        if (comment){
-            continue;
-        }
+Scanner::Scanner(const std::string& source) : _source(source) {}
 
-        if (isalpha(file[i]) || file[i] == '_'){ // Handle identifiers
-            std::string temp;
-            while (isalpha(file[i]) || isdigit(file[i]) || file[i] == '_') {
-                temp += file[i];
-                i++;
-            }
-            if (reserved_words.find(temp) == reserved_words.end()){
-                add_token(IDENTIFIER, temp, line);
+Scanner::~Scanner() {}
+
+bool Scanner::isAtEnd() {
+    return _current >= _source.length();
+}
+
+char Scanner::advance() {
+    return _source[_current++];
+}
+
+void Scanner::addToken(TokenType type) {
+    std::string text = _source.substr(_start, _current - _start);
+    _tokens.push_back(Token{type, text, Literal(), _line});
+}
+
+void Scanner::addToken(TokenType type, Literal literal) {
+    std::string text = _source.substr(_start, _current - _start);
+    _tokens.push_back(Token{type, text, literal, _line});
+}
+
+bool Scanner::match(char expected) {
+    if (isAtEnd()) return false;
+    if (_source[_current] != expected) return false;
+    _current++;
+    return true;
+}
+
+char Scanner::peek() {
+    if (isAtEnd()) return '\0';
+    return _source[_current];
+}
+
+char Scanner::peekNext() {
+    if (_current + 1 >= _source.length()) return '\0';
+    return _source[_current + 1];
+}
+
+void Scanner::parseString() {
+    while (peek() != '"' && !isAtEnd()) {
+        if (peek() == '\n') ++_line;
+        advance();
+    }
+
+    if (isAtEnd()) {
+        errors::error(_line, "Unterminated string.");
+        return;
+    }
+
+    advance();
+    std::string value = _source.substr(_start + 1, _current - _start - 2);
+    addToken(TokenType::STRING, value);
+}
+
+void Scanner::parseNumber() {
+    while (isDigit(peek())) advance();
+
+    if (peek() == '.' && isDigit(peekNext())) {
+        advance();
+
+        while (isDigit(peek())) advance();
+    }
+
+    addToken(TokenType::NUMBER, std::stod(_source.substr(_start, _current - _start)));
+}
+
+void Scanner::parseIdentifier() {
+    while (isWordChar(peek())) advance();
+
+    std::string text = _source.substr(_start, _current - _start);
+    TokenType type = TokenType::IDENTIFIER;
+    if (KEYWORDS.find(text) != KEYWORDS.end()) {
+        type = KEYWORDS.at(text);
+    }
+    addToken(type);
+}
+
+
+void Scanner::scanToken() {
+    char c = advance();
+    switch (c) {
+        case '(':
+            addToken(TokenType::LEFT_PAREN);
+            break;
+        case ')':
+            addToken(TokenType::RIGHT_PAREN);
+            break;
+        case '{':
+            addToken(TokenType::LEFT_BRACE);
+            break;
+        case '}':
+            addToken(TokenType::RIGHT_BRACE);
+            break;
+        case ',':
+            addToken(TokenType::COMMA);
+            break;
+        case '.':
+            addToken(TokenType::DOT);
+            break;
+        case '-':
+            addToken(TokenType::MINUS);
+            break;
+        case '+':
+            addToken(TokenType::PLUS);
+            break;
+        case ';':
+            addToken(TokenType::SEMICOLON);
+            break;
+        case '*':
+            addToken(TokenType::STAR);
+            break;
+        case '!':
+            addToken(match('=') ? TokenType::BANG_EQUAL : TokenType::BANG);
+            break;
+        case '=':
+            addToken(match('=') ? TokenType::EQUAL_EQUAL : TokenType::EQUAL);
+            break;
+        case '<':
+            addToken(match('=') ? TokenType::LESS_EQUAL : TokenType::LESS);
+            break;
+        case '>':
+            addToken(match('=') ? TokenType::GREATER_EQUAL : TokenType::GREATER);
+            break;
+        case '/':
+            if (match('/')) {
+                while (peek() != '\n' && !isAtEnd()) advance();
             } else {
-                add_token(reserved_words[temp], temp, line);
+                addToken(TokenType::SLASH);
             }
-            i--;
-        } else if (file[i] == '"'){
-            int idx = 0;
-            std::string str = string_literals(file, i, &idx);
-            if (file[idx-1] != '"') {
-                add_lexical_error("NIL", line); // Unterminated string
-                while (file[i] != '\0' && file[i] != '\n') {
-                    i++;
-                }
-                continue;
+            break;
+        case ' ':
+        case '\r':
+        case '\t':
+            break;
+        case '\n':
+            ++_line;
+            break;
+        case '"':
+            parseString();
+            break;
+        default:
+            if (isDigit(c)) {
+                parseNumber();
+            } else if (isWordStart(c)) {
+                parseIdentifier();
             } else {
-                add_token(STRING, str, line);
-                i = idx - 1;
+                std::string message = "Unexpected character: " + std::string(1, c);
+                errors::error(_line, message);
             }
-        } else if (isdigit(file[i])){
-            std::string str;
-            int idx = 0;
-            int decimal = 0;
-
-            while (isdigit(file[i]) || (file[i] == '.' && isdigit(file[i+1]))){
-                if ((file[i] == '.' && isdigit(file[i+1]))){
-                    decimal = 1;
-                }
-                str += file[i];
-                i++;
-            }
-            add_token(NUMBER, str, line);
-            i--; // Go to previous
-        } else if (file[i] == '=' && file[i+1] == '='){
-            add_token(EQUAL_EQUAL, "==", line);
-            i++; // skip
-        } else if (file[i] == '!' && file[i+1] == '='){
-            add_token(BANG_EQUAL, "!=", line);
-            i++; // skip
-        } else if (file[i] == '<' && file[i+1] == '='){
-            add_token(LESS_EQUAL, "<=", line);
-            i++; // skip
-        } else if (file[i] == '>' && file[i+1] == '='){
-            add_token(GREATER_EQUAL, ">=", line);
-            i++; // skip
-        } else if (file[i] == '/' && file[i+1] == '/'){
-            comment = true;
-            i++; // skip
-        } else {
-            scan_token(file[i], line);
-        }
+            break;
     }
 }
 
-void Scanner::add_token(TokenType type, std::string lexeme, int line){
-    Token new_token;
-    new_token.lexeme = lexeme;
-    new_token.type = type;
-    new_token.line = line;
-    token.push_back(new_token);
-}
-
-void Scanner::add_lexical_error(std::string lexeme, int line){
-    Token new_token;
-    new_token.lexeme = lexeme;
-    new_token.line = line;
-    lexical_error.push_back(new_token);
-}
-
-bool Scanner::has_error(){
-    return !lexical_error.empty();
-}
-
-void Scanner::print_lexical_error(Token data){
-    if (data.lexeme == "NIL" && data.line != 0){
-        std::cerr << "[line " << data.line << "] Error: Unterminated string." << std::endl;
-    } else {
-        std::cerr << "[line " << data.line << "] Error: Unexpected character: " << data.lexeme << std::endl;
+std::list<Token> Scanner::scanTokens() {
+    while (!isAtEnd()) {
+        _start = _current;
+        scanToken();
     }
-}
-
-void Scanner::print_token(TokenType type, std::string lexeme, Stage stage){
-    if (stage == SCANNING){
-        if (type == STRING){
-            std::cout << type_to_string(type) << " \"" << lexeme << "\" " << lexeme << std::endl;
-        } else if (type == EOF_){
-            std::cout << type_to_string(type) << "  null" << std::endl;
-        } else { // Keywords
-            std::cout << type_to_string(type) << " " << lexeme << " null" << std::endl;
-        }
-    } else {
-        std::cout << lexeme << std::endl;
-    }
-}
-
-int Scanner::output(){
-    if (has_error()){
-        for (int i=0; i<lexical_error.size(); i++){
-            print_lexical_error(lexical_error[i]);
-        }
-        synax_error = 1;
-    }
-    for (int i=0; i<token.size(); i++){
-        if (token[i].type == NUMBER){
-            std::cout << format_num(token[i].lexeme, SCANNING) << std::endl;
-        } else {
-            print_token(token[i].type, token[i].lexeme, SCANNING);
-        }
-    }
-    return synax_error;
+    _tokens.push_back(Token{TokenType::END_OF_FILE, "", Literal(), _line});
+    return _tokens;
 }

@@ -1,0 +1,24 @@
+class world {
+  inworld() {
+    print "from world";
+  }
+}
+
+class bar < world {
+  inbar() {
+    print "from bar";
+  }
+}
+
+class foo < bar {
+  infoo() {
+    print "from foo";
+  }
+}
+
+// foo should inherit the methods
+// from both world and bar
+var foo = foo();
+foo.inworld();
+foo.inbar();
+foo.infoo();

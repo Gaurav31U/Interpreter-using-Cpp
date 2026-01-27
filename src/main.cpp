@@ -3,21 +3,17 @@
 #include <iostream>
 #include <sstream>
 #include <string>
-
-#include "helper.hpp"
-#include "scanner.hpp"
-#include "nodes/expr.hpp"
-#include "parser/parser.hpp"
-#include "parser/ASTPrinter.hpp"
-#include "interpreter.hpp"
-
-#define SYNTAX_ERROR 65
-#define RUNTIME_ERROR 70
+#include "Lox.hpp"
+#include "Expression.hpp"
+#include "PrintVisitor.hpp"
 
 int main(int argc, char *argv[]) {
     // Disable output buffering
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
+
+    // You can use print statements as follows for debugging, they'll be visible when running tests.
+    // std::cerr << "Logs from your program will appear here!" << std::endl;
 
     if (argc < 3) {
         std::cerr << "Usage: ./your_program tokenize <filename>" << std::endl;
@@ -25,61 +21,31 @@ int main(int argc, char *argv[]) {
     }
 
     const std::string command = argv[1];
-    std::string file_contents = read_file_contents(argv[2]);
-
-    int syntax_error = 0;
-    int runtime_error = 0;
-    Scanner *scanner = new Scanner();
-    scanner->handle_characters(file_contents);
-    scanner->add_token(EOF_, "", 0); // For EOF
-    std::vector<Token> tokens = scanner->get_token();
-
-    Parser parser(tokens);
 
     if (command == "tokenize") {
-        syntax_error = scanner->output();        
-    } else if (command == "parse"){
-        if (tokens.size() == 1){
-            return SYNTAX_ERROR;
-        }
-
-        auto ast = parser.expression();
-
-        if (ast == nullptr || parser.get_error()){
-            return SYNTAX_ERROR; 
-        }
-
-        ASTPrinter printer;
-        ast->accept(printer);
-        std::cout << std::endl;
-
-        // syntax_error = ast_tree->run_parse(ast_tree->expression());
-    } else if (command == "evaluate"){
-        auto ast = parser.expression();
-        Interpreter eval;
-        EvaluateData result = eval.evaluate(ast);
-        if (eval.runtime_error){
-            return RUNTIME_ERROR;
-        }
-        eval.print_result(result);
-    } else if (command == "run"){
-        auto ast_tree = parser.program();
-        if (parser.get_error() || ast_tree.empty()){
-            return SYNTAX_ERROR;
-        }
-        Interpreter interpreter;
-        runtime_error = interpreter.handle_statements(ast_tree);
+        Lox::getInstance().runFileTokens(argv[2]);
+    } else if (command == "parse_test") {
+        syntax::BinaryExpression expr;
+        syntax::LiteralExpression l1 = syntax::LiteralExpression{"1", Literal(1.0)};
+        syntax::LiteralExpression l2 = syntax::LiteralExpression{"2.000", Literal(2.0)};
+        syntax::Expression el1 = l1;
+        syntax::Expression el2 = l2;
+        expr.left = std::make_shared<syntax::Expression>(el1);
+        expr.right = std::make_shared<syntax::Expression>(el2);
+        expr.op = Token{TokenType::PLUS, "+", nullptr, 0};
+        syntax::Expression expr2 = expr;
+        std::string result = std::visit(PrintVisitor(), expr2);
+        std::cout << result << std::endl;
+    } else if (command == "parse") {
+        Lox::getInstance().runFileParse(argv[2]);
+    } else if (command == "evaluate") {
+        std::cerr << "Evaluating" << std::endl;
+        Lox::getInstance().runFileEval(argv[2]);
+    } else if (command == "run") {
+        Lox::getInstance().runFile(argv[2]);
     } else {
         std::cerr << "Unknown command: " << command << std::endl;
         return 1;
-    }
-
-    delete scanner;
-
-    if (syntax_error || runtime_error == -1){
-        return SYNTAX_ERROR;
-    } else if (runtime_error == 1){
-        return RUNTIME_ERROR;
     }
 
     return 0;

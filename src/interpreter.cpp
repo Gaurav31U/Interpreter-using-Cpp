@@ -1,706 +1,459 @@
-#include "interpreter.hpp"
-#include "helper.hpp"
-#include "resolver.hpp"
+#include "Interpreter.hpp"
 
-#include <cmath>
-#include <chrono>
-#include <iomanip>
-#include <unordered_map>
+#include <iostream>
+#include <unordered_set>
 
-void Interpreter::print_num_runtime_error(int line){
-    // Runtime error only prints once
-    if (!runtime_error){
-        std::cerr << "Operator must be a number." << std::endl;
-        std::cerr << "[line " << line << "]" << std::endl;
-        runtime_error = true;
+#include "Classes.hpp"
+#include "Errors.hpp"
+#include "Functions.hpp"
+#include "PrintVisitor.hpp"
+#include "Resolver.hpp"
+
+namespace eval {
+
+Interpreter::Interpreter() {
+    auto cl = std::make_shared<Clock>();
+    _globals->define("clock", cl);
+}
+
+static const std::unordered_set<TokenType> NUMBER_BINARY_OPS = {TokenType::MINUS, TokenType::STAR, TokenType::SLASH, TokenType::GREATER, TokenType::GREATER_EQUAL, TokenType::LESS, TokenType::LESS_EQUAL};
+
+struct LiteralToObjectVisitor {
+    Object operator()(void* ptr) {
+        return ptr;
     }
-}
-
-void Interpreter::print_function_runtime_error(int line){
-    // Runtime error only prints once
-    if (!runtime_error){
-        std::cerr << "Can only call functions and classes." << std::endl;
-        std::cerr << "[line " << line << "]" << std::endl;
-        runtime_error = true;
+    Object operator()(double num) {
+        return num;
     }
-}
-
-EvaluateData Interpreter::nil_data(){
-    EvaluateData data;
-    data.type = NIL;
-    data.line = 0;
-    return data;
-}
-
-bool Interpreter::is_truthy(EvaluateData data){
-    switch (data.type) {
-        case NIL:
-            return false;
-        case BOOLEAN:{
-            std::string str = std::get<std::string>(data.value);
-            return (str == "true"); 
-        } default:
-            return true; // Everything else is truthy (numbers, strings, etc.)
+    Object operator()(bool b) {
+        return b;
     }
-}
-
-EvaluateData Interpreter::evaluate(std::unique_ptr<Expr>& node){
-    return node->accept(*this);
-}
-
-EvaluateData Interpreter::visitBinaryNode(BinaryNode* node) {
-    EvaluateData left = evaluate(node->left);
-    EvaluateData right = evaluate(node->right);
-    EvaluateData data;
-
-    switch (node->op_type){
-        case PLUS: {
-            if (left.type == NUMBER && right.type == NUMBER){
-                data.value = std::get<double>(left.value) + std::get<double>(right.value);
-                data.type = NUMBER;
-            } else if (left.type == STRING && right.type == STRING) {
-                data.value = std::get<std::string>(left.value) + std::get<std::string>(right.value);
-                data.type = STRING;
-            } else {
-                if (!runtime_error){
-                    std::cerr << "Operands must be two numbers or two strings." << std::endl;
-                    std::cerr << "[line " << left.line << "]" << std::endl;
-                    runtime_error = true;
-                }
-                return nil_data();
-            }
-            return data;
-        } 
-        case MINUS:
-        case STAR:
-        case SLASH: {
-            if (left.type != NUMBER || right.type != NUMBER){
-                print_num_runtime_error(node->line);
-                return nil_data();
-            }
-
-            if (node->op_type == MINUS){
-                double result = std::get<double>(left.value) - std::get<double>(right.value);
-                data.value = result;
-            } else if (node->op_type == STAR){
-                data.value = std::get<double>(left.value) * std::get<double>(right.value);
-            } else {
-                int left_val = std::get<double>(right.value);
-                if (left_val == 0){
-                    data.value = (double) 0;
-                } else {
-                    data.value = std::get<double>(left.value) / std::get<double>(right.value);
-                }
-            }
-
-            data.line = left.line;
-            data.type = NUMBER;
-            return data;
-        }
-        case BANG_EQUAL: 
-        case EQUAL_EQUAL: {
-            if (left.type == NUMBER && right.type == NUMBER){
-                int left_num = std::get<double>(left.value);
-                int right_num = std::get<double>(right.value);
-
-                if (node->op_type == EQUAL_EQUAL){
-                    data.value = (left_num == right_num)? std::string("true") : std::string("false");
-                } else {
-                    data.value = (left_num != right_num)? std::string("true") : std::string("false");
-                }
-                data.line = left.line;
-            } else if (left.type == STRING && right.type == STRING || left.type == BOOLEAN && right.type == BOOLEAN){
-                std::string left_str = std::get<std::string>(left.value);
-                std::string right_str = std::get<std::string>(right.value);
-                
-                if (node->op_type == EQUAL_EQUAL){
-                    data.value = (left_str == right_str)? std::string("true") : std::string("false");
-                } else {
-                    data.value = (left_str != right_str)? std::string("true") : std::string("false");
-                }
-                data.line = left.line;
-            } else {
-                data.value = std::string("false");
-            }
-            data.type = BOOLEAN;
-            return data;
-        }
-        case GREATER:
-        case GREATER_EQUAL:
-        case LESS:
-        case LESS_EQUAL: {
-            if (left.type != NUMBER || right.type != NUMBER){
-                print_num_runtime_error(left.line);
-                return nil_data();
-            }
-
-            int left_num = std::get<double>(left.value);
-            int right_num = std::get<double>(right.value);
-
-            switch(node->op_type){
-                case GREATER:
-                    data.value = (left_num > right_num)? std::string("true") : std::string("false");
-                    break;
-                case GREATER_EQUAL:
-                    data.value = (left_num >= right_num)? std::string("true") : std::string("false");
-                    break;
-                case LESS:
-                    data.value = (left_num < right_num)? std::string("true") : std::string("false");
-                    break;
-                case LESS_EQUAL:
-                    data.value = (left_num <= right_num)? std::string("true") : std::string("false");
-                    break;
-            }
-
-            data.line = left.line;
-            data.type = BOOLEAN;
-            return data;
-        }
+    Object operator()(const std::string& c) {
+        return c;
     }
-    return data;
-}
+};
 
-EvaluateData Interpreter::visitUnaryNode(UnaryNode* node) {
-    EvaluateData right = evaluate(node->right);
-    EvaluateData data;
-
-    if (node->op_type == MINUS){
-        if (right.type != NUMBER){
-            runtime_error = true;
-            return nil_data();
-        }
-        double num = std::get<double>(right.value) * -1;
-        data.value = num;
-        data.type = NUMBER;
-        data.line = right.line;
-    } else {
-        if (is_truthy(right)){ // If it is a boolean, negate it
-            data.value = std::string("false");
+struct PrintObjectVisitor {
+    void operator()(void* ptr) {
+        std::cout << "nil";
+    }
+    void operator()(double num) {
+        if (num > 1e6) {
+            std::stringstream ss;
+            ss << std::fixed << num;
+            std::string result = ss.str();
+            while (result.back() == '0' || result.back() == '.') {
+                result.pop_back();
+            }
+            std::cout << result;
         } else {
-            data.value = std::string("true");
-        }
-        data.type = BOOLEAN;
-        data.line = right.line;
-    }
-    return data;
-}
-
-EvaluateData Interpreter::visitLiteralNode(LiteralNode* node) {
-    EvaluateData data;
-    switch (node->type){
-        case NUMBER:
-            data.value = std::stod(node->data);
-            data.line = node->line;
-            data.type = node->type;
-            return data;
-        case STRING:
-        case TRUE:
-        case FALSE:
-        case NIL:
-            data.value = node->data;
-            data.line = node->line;
-            if (node->type == STRING){
-                data.type = STRING;
-            } else if (node->type == TRUE || node->type == FALSE){
-                data.type = BOOLEAN;
-            } else {
-                data.type = NIL;
-            }
-            return data;
-        case IDENTIFIER: { // For functions and variables
-            auto it = locals.find(node);
-            if (it != locals.end()) {
-                return env->get_at(it->second, node->data);
-            }
-
-            EvaluateData var = global->get(node->data);
-            if ((var.type == NIL) && !runtime_error){
-                EvaluateData error_data;
-                error_data.type = NIL;
-                error_data.value = node->data;
-                error_data.line = node->line;
-                runtime_error = true;
-                return error_data;
-            }
-            return var;
+            std::cout << num;
         }
     }
-    return data;
-}
-
-EvaluateData Interpreter::visitGroupNode(GroupNode* node) {
-    return node->expression->accept(*this);
-}
-
-void Interpreter::print_result(EvaluateData data){
-    if (runtime_error){
-        return;
+    void operator()(bool b) {
+        std::cout << (b ? "true" : "false");
     }
-    switch(data.type){
-        case STRING:
-            print_data_value(data);
-            break;
-        case NUMBER:
-            std::visit([](auto&& value) {
-                using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, double>){
-                    if (std::abs(value - std::round(value)) < 1e-9) {
-                        std::cout << static_cast<long long>(std::round(value)) << std::endl;
-                    } else {
-                        if (std::abs(value) >= 1e6) {
-                            std::cout << std::fixed << std::setprecision(6) << value << std::endl;
-                        } else {
-                            std::cout << value << std::endl;
-                        }
-                    }
-                } else {
-                    std::cout << value << std::endl;
-                }
-            }, data.value);
-            break;
-        case BOOLEAN:
-            std::visit([](auto&& value) {
-                using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, bool>){
-                    std::cout << (value ? "true" : "false") << std::endl;
-                } else {
-                    std::cout << value << std::endl;
-                }
-            }, data.value);
-            break;
-        case NIL:
-            std::cout << "nil" << std::endl;
-            break;
+    void operator()(const std::string& c) {
+        std::cout << c;
+    }
+    void operator()(const std::shared_ptr<LoxCallable>& func) {
+        std::cout << func->toString();
+    }
+    void operator()(const std::shared_ptr<LoxClass>& klass) {
+        std::cout << klass->toString();
+    }
+    void operator()(const std::shared_ptr<LoxInstance>& instance) {
+        std::cout << instance->toString();
+    }
+};
+
+void printObject(const Object& o) {
+    std::visit(PrintObjectVisitor{}, o);
+}
+
+struct CallableObjectVisitor {
+    LoxCallable* operator()(void* ptr) {
+        return nullptr;
+    }
+    LoxCallable* operator()(double num) {
+        return nullptr;
+    }
+    LoxCallable* operator()(bool b) {
+        return nullptr;
+    }
+    LoxCallable* operator()(const std::string& c) {
+        return nullptr;
+    }
+    LoxCallable* operator()(const std::shared_ptr<LoxCallable>& func) {
+        return func.get();
+    }
+    LoxCallable* operator()(const std::shared_ptr<LoxClass>& klass) {
+        return (LoxCallable*)(klass.get());
+    }
+    LoxCallable* operator()(const std::shared_ptr<LoxInstance>& instance) {
+        return nullptr;
+    }
+};
+
+LoxCallable* getCallable(const Object& o) {
+    return std::visit(CallableObjectVisitor{}, o);
+}
+
+struct TruthVisitor {
+    bool operator()(void* ptr) {
+        return false;
+    }
+    bool operator()(double num) {
+        return true;
+    }
+    bool operator()(bool b) {
+        return b;
+    }
+    bool operator()(const std::string& c) {
+        return true;
+    }
+    bool operator()(const std::shared_ptr<LoxCallable>& func) {
+        return true;
+    }
+    bool operator()(const std::shared_ptr<LoxClass>& klass) {
+        return true;
+    }
+    bool operator()(const std::shared_ptr<LoxInstance>& instance) {
+        return true;
+    }
+};
+
+struct ExprInterpreter {
+    Object operator()(const syntax::BinaryExpression& expr);
+    Object operator()(const syntax::CallExpression& expr);
+    Object operator()(const syntax::GetExpression& expr);
+    Object operator()(const syntax::UnaryExpression& expr);
+    Object operator()(const syntax::LiteralExpression& expr);
+    Object operator()(const syntax::GroupingExpression& expr);
+    Object operator()(const syntax::VariableExpression& expr);
+    Object operator()(const syntax::AssignExpression& expr);
+    Object operator()(const syntax::LogicalExpression& expr);
+    Object operator()(const syntax::SetExpression& expr);
+    Object operator()(const syntax::SuperExpression& expr);
+    Object operator()(const syntax::ThisExpression& expr);
+
+    Interpreter* _interpreter;
+};
+
+Object ExprInterpreter::operator()(const syntax::BinaryExpression& expr) {
+    Object left = std::visit(*this, *expr.left);
+    Object right = std::visit(*this, *expr.right);
+
+    if (expr.op.type == TokenType::EQUAL_EQUAL) {
+        return left == right;
+    } else if (expr.op.type == TokenType::BANG_EQUAL) {
+        return left != right;
+    }
+
+    double* leftDouble = std::get_if<double>(&left);
+    double* rightDouble = std::get_if<double>(&right);
+    if (leftDouble != nullptr && rightDouble != nullptr) {
+        switch (expr.op.type) {
+            case TokenType::GREATER:
+                return *leftDouble > *rightDouble;
+            case TokenType::GREATER_EQUAL:
+                return *leftDouble >= *rightDouble;
+            case TokenType::LESS:
+                return *leftDouble < *rightDouble;
+            case TokenType::LESS_EQUAL:
+                return *leftDouble <= *rightDouble;
+            case TokenType::PLUS:
+                return *leftDouble + *rightDouble;
+            case TokenType::MINUS:
+                return *leftDouble - *rightDouble;
+            case TokenType::STAR:
+                return *leftDouble * *rightDouble;
+            case TokenType::SLASH:
+                return *leftDouble / *rightDouble;
+            default:
+                throw std::runtime_error("Panic! Impossible operator for two numbers: " + expr.op.lexeme);
+        }
+    } else if (NUMBER_BINARY_OPS.count(expr.op.type) > 0) {
+        throw RuntimeError(expr.op, "Operands must be numbers.");
+    }
+
+    if (expr.op.type == TokenType::PLUS) {
+        std::string* leftString = std::get_if<std::string>(&left);
+        std::string* rightString = std::get_if<std::string>(&right);
+        if (leftString != nullptr && rightString != nullptr) {
+            return *leftString + *rightString;
+        }
+        throw RuntimeError(expr.op, "Operands must be two numbers or two strings.");
+    }
+    throw std::runtime_error("Panic! Invalid binary expression");
+}
+
+Object ExprInterpreter::operator()(const syntax::CallExpression& expr) {
+    Object callee = std::visit(*this, *expr.callee);
+    std::list<Object> arguments;
+    for (const auto& argument : expr.arguments) {
+        arguments.push_back(std::visit(*this, *argument));
+    }
+
+    LoxCallable* func = getCallable(callee);
+    if (func != nullptr) {
+        size_t arity = func->arity();
+        if (arguments.size() != arity) {
+            throw RuntimeError(expr.paren, "Expected " + std::to_string(arity) + " arguments but got " + std::to_string(arguments.size()) + ".");
+        }
+        return func->call(_interpreter, arguments);
+    } else {
+        throw RuntimeError(expr.paren, "Can only call functions and classes.");
     }
 }
 
-EvaluateData Interpreter::visitExpressionStmt(ExpressionStmt* stmt){
-    EvaluateData data = evaluate(stmt->expression);
-    return data;
+Object ExprInterpreter::operator()(const syntax::GetExpression& expr) {
+    Object object = std::visit(*this, *expr.object);
+    std::shared_ptr<LoxInstance>* instance = std::get_if<std::shared_ptr<LoxInstance>>(&object);
+    if (instance != nullptr) {
+        return (*instance)->get(expr.name);
+    }
+
+    throw RuntimeError(expr.name, "Only instances have properties.");
 }
 
-EvaluateData Interpreter::visitPrintStmt(PrintStmt* stmt){
-    EvaluateData data = evaluate(stmt->expression);
-    if (data.type == FUN){
-        std::cout << "<fn " << data.function_value->name() << ">" << std::endl;
-    } else if (data.type == CLASS){
-        if (data.instance){
-            std::cout << data.instance->toString() << std::endl;
+Object ExprInterpreter::operator()(const syntax::UnaryExpression& expr) {
+    Object o = std::visit(*this, *expr.right);
+    if (expr.op.type == TokenType::MINUS) {
+        double* oVal = std::get_if<double>(&o);
+        if (oVal != nullptr) {
+            return -1.0 * (*oVal);
         } else {
-            print_data_value(data);
+            throw (RuntimeError{expr.op, "Operand must be a number."});
         }
-    } else if (data.type == NIL){
-        // std::visit([](auto&& value) {
-        //     std::cerr << "Undefined variable '" << value << "'." << std::endl;
-        // }, data.value);
-        // std::cerr << "[line " << stmt->line << "]" << std::endl;
-        // runtime_error = true;
+    } else if (expr.op.type == TokenType::BANG) {
+        bool bVal = std::visit(TruthVisitor{}, o);
+        return !bVal;
     }
-
-    print_result(data); // Print the data
-    return data;
+    throw std::runtime_error("Panic! Impossible use of neither MINUS or BANG with unary: " + expr.op.lexeme);
 }
 
-EvaluateData Interpreter::visitVarDecl(VarDecl* stmt){
-    EvaluateData data;
-    std::string var_name = stmt->name;
-    if (stmt->initializer != NULL){
-        data = evaluate(stmt->initializer);
-    } else {
-        data.type = STRING;
-        data.value = "nil";
-        data.line = stmt->line;
-    }
-    env->define(var_name, data);
-    return data;
+Object ExprInterpreter::operator()(const syntax::LiteralExpression& expr) {
+    return std::visit(LiteralToObjectVisitor{}, expr.value);
 }
 
-EvaluateData Interpreter::visitAssignVar(AssignVar* stmt){
-    EvaluateData value = evaluate(stmt->value);
+Object ExprInterpreter::operator()(const syntax::GroupingExpression& expr) {
+    return std::visit(*this, *expr.expression);
+}
 
-    auto it = locals.find(stmt->value.get());
-    if (it != locals.end()){
-        env->assign_at(it->second, stmt->name, value);
+Object ExprInterpreter::operator()(const syntax::VariableExpression& expr) {
+    // return _interpreter->_env->get(expr.name);
+    return _interpreter->lookUpVariable(expr.name, (syntax::Expression*)(&expr));
+}
+
+Object ExprInterpreter::operator()(const syntax::AssignExpression& expr) {
+    Object value = std::visit(*this, *expr.value);
+
+    auto it = _interpreter->_locals.find((syntax::Expression*)(&expr));
+    if (it != _interpreter->_locals.end()) {
+        _interpreter->_env->assignAt(it->second, expr.name, value);
     } else {
-        global->assign(stmt->name, value);
+        _interpreter->_globals->assign(expr.name, value);
     }
+    // _interpreter->_env->assign(expr.name, value);
     return value;
 }
 
-EvaluateData Interpreter::evaluateStmt(std::unique_ptr<Stmt>& node){
-    return node->accept(*this);
-}
-
-void Interpreter::evaluate_block(std::vector<std::unique_ptr<Stmt>> &stmt, std::shared_ptr<Environment> &environ){
-    std::shared_ptr previous = env;
-    EvaluateData data;
-    env = environ;
-
-    for (int i=0; i<stmt.size(); i++){
-        data = evaluateStmt(stmt[i]);
-    }
-    env = previous;
-}
-
-EvaluateData Interpreter::visitBlock(BlockNode* stmt){
-    auto new_env = std::make_shared<Environment>(env);
-    evaluate_block(stmt->block, new_env);
-    return nil_data();
-}
-
-EvaluateData Interpreter::visitIfStmt(IfNode* stmt){
-    EvaluateData condition = evaluate(stmt->condition);
-    if (is_truthy(condition)){
-        if (stmt->branch != nullptr){
-            EvaluateData branch = evaluateStmt(stmt->branch);
-        }
-    } else if (stmt->else_branch != nullptr){
-        EvaluateData elseBranch = evaluateStmt(stmt->else_branch);
-    }
-    return nil_data();
-}
-
-EvaluateData Interpreter::visitLogical(Logical* stmt){
-    if (stmt->op == OR) {
-        if (stmt->left != NULL){
-            EvaluateData left = evaluate(stmt->left);
-            if (is_truthy(left)) {
-                return left;
-            }
-        }
-        
-        if (stmt->right != NULL){
-            EvaluateData right = evaluate(stmt->right);
-            return right;
-        }
-    } else if (stmt->op == AND){
-        if (stmt->left != NULL){
-            EvaluateData left = evaluate(stmt->left);
-            if (!is_truthy(left)) {
-                return left;
-            }
-        }
-        if (stmt->right != NULL){
-            return evaluate(stmt->right);
-        }
-    }
-    return nil_data();
-}
-
-EvaluateData Interpreter::visitWhileStmt(WhileStmt* stmt){
-    EvaluateData result = nil_data();
-    while (is_truthy(evaluate(stmt->condition))) {
-        if (stmt->body != nullptr) {
-            result = evaluateStmt(stmt->body);
-        }
-    }
-    return result;
-}
-
-EvaluateData Interpreter::visitForStmt(ForStmt* stmt){
-    // Create a new environment for the for loop control scope
-    auto new_env = std::make_shared<Environment>(env);
-    std::shared_ptr<Environment> previous = env;
-    env = new_env;
-    
-    // Initialize
-    if (stmt->initializer != nullptr){
-        evaluateStmt(stmt->initializer);
-    }
-    
-    EvaluateData result = nil_data();
-    while (true) {
-        // Check condition
-        if (stmt->condition != nullptr) {
-            EvaluateData cond = evaluate(stmt->condition);
-            if (!is_truthy(cond)) {
-                break;
-            }
-        }
-
-        // Execute body (body will create its own scope if it's a block)
-        if (stmt->body != nullptr){
-            result = evaluateStmt(stmt->body);
-        }
-
-        // Execute increment
-        if (stmt->increment != nullptr) {
-            evaluate(stmt->increment);
-        }
-    }
-    
-    // Restore previous environment
-    env = previous;
-    return result;
-}
-
-EvaluateData clock_function(std::vector<EvaluateData> args){
-    using namespace std::chrono;
-    auto now = system_clock::now();
-    auto duration = now.time_since_epoch();
-    auto seconds = duration_cast<std::chrono::seconds>(duration).count();
-
-    EvaluateData data;
-    data.value = static_cast<double>(seconds);
-    data.type = NUMBER;
-    return data;
-}
-
-void Interpreter::init_native_functions(){
-    auto clock_fn = std::make_unique<NativeFunction>("clock", 0, clock_function);
-    EvaluateData func_data;
-    func_data.type = FUN;
-    func_data.function_value = std::move(clock_fn);
-    std::string name = "clock";
-
-    env->define(name, func_data);
-}
-
-EvaluateData Interpreter::visitFunctionCall(FunctionCall* stmt){
-    EvaluateData callee = evaluate(stmt->callee);
-
-    switch (callee.type){
-        case FUN: {
-            std::vector<EvaluateData> arg;
-            for (int i=0; i<stmt->arguments.size(); i++){ // Handle with setting function parameters
-                arg.emplace_back(evaluate(stmt->arguments[i]));
-            }
-
-            std::shared_ptr<Callable> func = callee.function_value;
-            if (arg.size() != func->arity()){
-                runtime_error = true;
-                return nil_data();
-            }
-            return func->call(arg);
-        }
-        case CLASS: {
-            if (callee.instance != nullptr) {
-                print_function_runtime_error(stmt->callee->line);
-                return nil_data();
-            }
-
-            std::vector<EvaluateData> arg;
-            for (int i=0; i<stmt->arguments.size(); i++){
-                arg.emplace_back(evaluate(stmt->arguments[i]));
-            }
-            
-            // Create new instance of the class
-            auto instance = std::make_shared<ClassInstance>(callee.class_value);
-            EvaluateData data;
-            data.line = callee.line;
-            data.type = CLASS;
-            data.instance = instance;
-
-            // Check if we call init
-            EvaluateData init_method = instance->get("init");
-             if (init_method.type == FUN) {
-                if (arg.size() != init_method.function_value->arity()) {
-                    runtime_error = true;
-                    return nil_data();
-                }
-                init_method.function_value->call(arg);
-            } else if (arg.size() > 0) {
-                runtime_error = true;
-                return nil_data();
-            }
-            
-            return data;
-        }
-        default:
-            print_function_runtime_error(callee.line);
-            return nil_data();
-    }
-}
-
-EvaluateData Interpreter::visitFunction(Function* stmt){
-    std::vector<std::string> params;
-    for (int i=0; i<stmt->arguments.size(); i++){
-        params.push_back(stmt->arguments[i]);
-    }
-
-    auto function = std::make_shared<UserFunction>(
-        stmt->name, // function name
-        stmt, // function body
-        params, // parameter names
-        env, // Environment
-        this, // evaluator instance
-        false
-    );
-
-    EvaluateData data;
-    data.type = FUN;
-    data.function_value = function;
-    data.line = stmt->line;
-
-    env->define(stmt->name, data);
-
-    return data;
-}
-
-EvaluateData Interpreter::visitFunctionReturn(FunctionReturn* stmt){
-    EvaluateData data = nil_data();
-    
-    if (stmt->value != nullptr){
-        data = evaluate(stmt->value);
-    } else {
-        data.type = STRING;
-        data.value = "nil"; // If we return without any data, then return nil
-    }
-    
-    throw ReturnException(data);
-}
-
-EvaluateData Interpreter::visitVariableExpr(Variable* expr){
-    EvaluateData var = lookup_var(expr->name, expr);
-
-    if (var.type == NIL) {
-        EvaluateData error_data;
-        error_data.type = NIL;
-        error_data.value = expr->name;
-        error_data.line = expr->line;
-        runtime_error = true;
-        return error_data;
-    }
-    return var;
-}
-
-EvaluateData Interpreter::visitClassStmt(ClassStmt* stmt){
-    EvaluateData superclass = nil_data();
-    std::shared_ptr<Class> superclass_ptr = nullptr;
-
-    if (stmt->superclass != nullptr){
-        superclass = evaluate(stmt->superclass);
-
-        if (superclass.type != CLASS){
-            std::cerr << "Superclass must be a class." << std::endl;
-            std::cerr << "[line " << stmt->superclass->line << "]" << std::endl;
-            runtime_error = true;
-            return nil_data();
-        }
-        superclass_ptr = superclass.class_value;
-    }
-
-    EvaluateData placeholder;
-    placeholder.line = stmt->line;
-    placeholder.type = NIL;
-    env->define(stmt->name, placeholder);
-
-    //// Store previous before creating one for super
-    std::shared_ptr<Environment> previous = env;
-    if (stmt->superclass != nullptr){
-        env = std::make_shared<Environment>(env);
-        env->define("super", superclass);
-    }
-
-    std::unordered_map<std::string, std::shared_ptr<UserFunction>> methods;
-    for (auto &fn : stmt->methods) {
-        auto function = std::make_shared<UserFunction>(
-            fn->name,
-            fn.get(),
-            fn->arguments,
-            env,
-            this,
-            (fn->name == "init")? true : false
-        );
-        methods[fn->name] = function;
-    }
-
-    auto class_ = std::make_shared<Class>(stmt->name, methods, std::move(superclass_ptr));
-    EvaluateData classData;
-    classData.line = stmt->line;
-    classData.type = CLASS; // Set string so user can print class name
-    classData.class_value = class_;
-    classData.value = stmt->name;
-
-    if (stmt->superclass != nullptr){
-        env = previous;
-    }
-
-    env->assign(stmt->name, classData);
-    return classData;
-}
-
-EvaluateData Interpreter::visitGetExpr(GetExpr* expr){
-    EvaluateData data = evaluate(expr->object);
-    
-    if (data.instance != nullptr){
-        EvaluateData temp = data.instance->get(expr->name);
-        if (temp.type == NIL){
-            if (!runtime_error){
-                std::cerr << "Undefined property '" << expr->name << "'." << std::endl;
-                std::cerr << "[line " << expr->line << "]" << std::endl;
-                runtime_error = true;
-            }
-            return nil_data();
-        }
-        return temp;
-    }
-    
-    if (!runtime_error) {
-        std::cerr << "Only instances have properties." << std::endl;
-        std::cerr << "[line " << expr->line << "]" << std::endl;
-        runtime_error = true;
-    }
-
-    return nil_data();
-}
-
-EvaluateData Interpreter::visitSetExpr(SetExpr* expr){
-    EvaluateData data = evaluate(expr->object);
-
-    if (data.instance == nullptr){
-        std::cerr << "Only instances have fields." << std::endl;
-        std::cerr << "[line " << expr->line << "]" << std::endl;
-        runtime_error = true;
-        return nil_data();
-    }
-    EvaluateData value = evaluate(expr->value);
-    data.instance->set(expr->name, value);
-    return value;
-}
-
-EvaluateData Interpreter::visitThisExpr(ThisExpr* expr){
-    EvaluateData result = lookup_var(expr->keyword, expr);
-    return result;
-}
-
-EvaluateData Interpreter::visitSuperExpr(SuperExpr* expr){
-    auto it = locals.find(expr);
-    if (it != locals.end()){
-        int distance = it->second;
-        EvaluateData superclassData = env->get_at(it->second, "super");
-        auto superclass = superclassData.class_value;
-
-        EvaluateData objectData = env->get_at(it->second-1, "this");
-        auto object = objectData.instance;
-
-        auto method = superclass->get_methods(expr->method);
-        if (method != nullptr){
-            auto func = method->bind(object);
-            return func;
+Object ExprInterpreter::operator()(const syntax::LogicalExpression& expr) {
+    Object value = std::visit(*this, *expr.left);
+    bool result = std::visit(TruthVisitor{}, value);
+    if (expr.op.type == TokenType::OR) {
+        if (result) {
+            return value;
         } else {
-            std::cerr << "Undefined property '" << expr->method << "'." << std::endl;
-            std::cerr << "[line " << expr->line << "]" << std::endl;
-            runtime_error = true;
+            return std::visit(*this, *expr.right);
+        }
+    } else {
+        if (!result) {
+            return value;
+        } else {
+            return std::visit(*this, *expr.right);
         }
     }
-    return nil_data();
 }
 
-int Interpreter::handle_statements(std::vector<std::unique_ptr<Stmt>> &node){
-    Resolver resolver(this);
-    resolver.resolve_stmt(node);
-
-    if (resolver.syntax_error){
-        return -1;
+Object ExprInterpreter::operator()(const syntax::SetExpression& expr) {
+    Object object = std::visit(*this, *expr.object);
+    std::shared_ptr<LoxInstance>* instance = std::get_if<std::shared_ptr<LoxInstance>>(&object);
+    if (instance != nullptr) {
+        Object value = std::visit(*this, *expr.value);
+        (*instance)->set(expr.name, value);
+        return value;
     }
-    
-    init_native_functions();
-    for (auto &stmt : node){
-        if (runtime_error){
-            break;
+
+    throw RuntimeError(expr.name, "Only instances have fields.");
+}
+
+Object ExprInterpreter::operator()(const syntax::SuperExpression& expr) {
+    int distance = _interpreter->_locals.at((syntax::Expression*)(&expr));
+    auto superclass = std::get<std::shared_ptr<LoxClass>>(_interpreter->_env->getAt(distance, "super"));
+    auto object = std::get<std::shared_ptr<LoxInstance>>(_interpreter->_env->getAt(distance - 1, "this"));
+    auto method = superclass->findMethod(expr.method.lexeme);
+
+    if (method == nullptr) {
+        throw RuntimeError(expr.method, "Undefined property '" + expr.method.lexeme + "'.");
+    }
+    return method->bind(object);
+}
+
+Object ExprInterpreter::operator()(const syntax::ThisExpression& expr) {
+    return _interpreter->lookUpVariable(expr.keyword, (syntax::Expression*)(&expr));
+}
+
+
+struct StatementInterpreter {
+    void operator()(const syntax::PrintStatement& statement);
+    void operator()(const syntax::ClassStatement& statement);
+    void operator()(const syntax::ExprStatement& statement);
+    void operator()(const syntax::FunctionStatement& statement);
+    void operator()(const syntax::VarStatement& statement);
+    void operator()(const syntax::BlockStatement& statement);
+    void operator()(const syntax::IfStatement& statement);
+    void operator()(const syntax::ReturnStatement& statement);
+    void operator()(const syntax::WhileStatement& statement);
+
+    void executeBlock(const std::list<std::shared_ptr<syntax::Statement>>& statements, std::shared_ptr<Environment> env);
+
+    Interpreter* _interpreter;
+};
+
+void StatementInterpreter::operator()(const syntax::PrintStatement& statement) {
+    Object o = std::visit(ExprInterpreter{_interpreter}, *statement.expression);
+    printObject(o);
+    std::cout << std::endl;
+}
+
+void StatementInterpreter::operator()(const syntax::ClassStatement& statement) {
+    Object superclass = nullptr;
+    if (statement.superclass != nullptr) {
+        superclass = (ExprInterpreter{_interpreter})(*statement.superclass);
+        if (!std::holds_alternative<std::shared_ptr<LoxClass>>(superclass)) {
+            throw RuntimeError(statement.superclass->name, "Superclass must be a class.");
         }
-        EvaluateData data = stmt->accept(*this);
     }
-    return runtime_error;
+
+    _interpreter->_env->define(statement.name.lexeme, nullptr);
+
+    if (statement.superclass != nullptr) {
+        _interpreter->_env = std::make_shared<Environment>(_interpreter->_env);
+        _interpreter->_env->define("super", superclass);
+    }
+
+    std::unordered_map<std::string, std::shared_ptr<LoxFunction>> methods;
+    for (const auto& method : statement.methods) {
+        methods[method.name.lexeme] = std::make_shared<LoxFunction>(method, _interpreter->_env, method.name.lexeme == "init");
+    }
+    std::shared_ptr<LoxClass> sup = nullptr;
+    if (statement.superclass != nullptr) {
+        sup = std::get<std::shared_ptr<LoxClass>>(superclass);
+    }
+    auto klass = std::make_shared<LoxClass>(statement.name.lexeme, sup, methods);
+
+    if (statement.superclass != nullptr) {
+        _interpreter->_env = _interpreter->_env->getEnclosing();
+    }
+
+    _interpreter->_env->assign(statement.name, klass);
 }
+
+void StatementInterpreter::operator()(const syntax::ExprStatement& statement) {
+    std::visit(ExprInterpreter{_interpreter}, *statement.expression);
+}
+
+void StatementInterpreter::operator()(const syntax::FunctionStatement& statement) {
+    auto func = std::make_shared<LoxFunction>(statement, _interpreter->_env, false);
+    _interpreter->_env->define(statement.name.lexeme, func);
+}
+
+void StatementInterpreter::operator()(const syntax::VarStatement& statement) {
+    Object value = nullptr;
+    if (statement.initializer != nullptr) {
+        value = std::visit(ExprInterpreter{_interpreter}, *statement.initializer);
+    }
+
+    _interpreter->_env->define(statement.name.lexeme, value);
+}
+
+void StatementInterpreter::operator()(const syntax::IfStatement& statement) {
+    auto conditionResult = std::visit(ExprInterpreter{_interpreter}, *statement.condition);
+    bool result = std::visit(TruthVisitor{}, conditionResult);
+    if (result) {
+        std::visit(*this, *statement.thenBranch);
+    } else if (statement.elseBranch != nullptr) {
+        std::visit(*this, *statement.elseBranch);
+    }
+}
+
+void StatementInterpreter::operator()(const syntax::ReturnStatement& statement) {
+    Object value = nullptr;
+    if (statement.value != nullptr) {
+        value = std::visit(ExprInterpreter{_interpreter}, *statement.value);
+    }
+    throw Return(value);
+}
+
+void StatementInterpreter::operator()(const syntax::WhileStatement& statement) {
+    ExprInterpreter exprInterpreter{_interpreter};
+    TruthVisitor truthVisitor;
+    Object exprResult = std::visit(exprInterpreter, *statement.condition);
+    bool exprTrue = std::visit(truthVisitor, exprResult);
+    while (exprTrue) {
+        std::visit(*this, *statement.body);
+        exprResult = std::visit(exprInterpreter, *statement.condition);
+        exprTrue = std::visit(truthVisitor, exprResult);
+    }
+}
+
+void StatementInterpreter::executeBlock(const std::list<std::shared_ptr<syntax::Statement>>& statements, std::shared_ptr<Environment> env) {
+    auto previous = _interpreter->_env;
+    _interpreter->_env = env;
+    try {
+        for (const auto& statement : statements) {
+            std::visit(*this, *statement);
+        }
+    } catch (const Return& e) {
+        _interpreter->_env = previous;
+        throw;
+    }
+    _interpreter->_env = previous;
+}
+
+void StatementInterpreter::operator()(const syntax::BlockStatement& statement) {
+    executeBlock(statement.statements, std::make_shared<Environment>(_interpreter->_env));
+}
+
+void Interpreter::executeBlock(const std::list<std::shared_ptr<syntax::Statement>>& statements, std::shared_ptr<Environment> env) {
+    StatementInterpreter{this}.executeBlock(statements, env);
+}
+
+void Interpreter::resolve(syntax::Expression* expression, int index) {
+    _locals[expression] = index;
+}
+
+Object Interpreter::lookUpVariable(const Token& name, syntax::Expression* expr) {
+    auto it = _locals.find(expr);
+    if (it != _locals.end()) {
+        return _env->getAt(it->second, name.lexeme);
+    } else {
+        return _globals->get(name);
+    }
+}
+
+void Interpreter::interpret(const std::vector<std::shared_ptr<syntax::Statement>>& statements) {
+    try {
+        for (const auto& statement : statements) {
+            if (statement != nullptr) {
+                std::visit(StatementInterpreter{this}, *statement);
+            }
+        }
+    } catch (RuntimeError error) {
+        errors::runtimeError(error);
+    }
+}
+
+} // namespace eval
