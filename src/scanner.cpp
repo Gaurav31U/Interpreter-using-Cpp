@@ -1,201 +1,202 @@
-#include "Scanner.hpp"
-#include "Errors.hpp"
-#include <unordered_map>
+#include "scanner.h"
+#include <iostream>
+#include "utils.h"
 
-static bool isDigit(char c) {
-    return c >= '0' && c <= '9';
-}
-
-static bool isAlpha(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-static bool isWordStart(char c) {
-    return isAlpha(c) || c == '_';
-}
-
-static bool isWordChar(char c) {
-    return isWordStart(c) || isDigit(c);
-}
-
-static const std::unordered_map<std::string, TokenType> KEYWORDS = {
-    {"and", TokenType::AND},
-    {"class", TokenType::CLASS},
-    {"else", TokenType::ELSE},
-    {"false", TokenType::FALSE},
-    {"for", TokenType::FOR},
-    {"fun", TokenType::FUN},
-    {"if", TokenType::IF},
-    {"nil", TokenType::NIL},
-    {"or", TokenType::OR},
-    {"print", TokenType::PRINT},
-    {"return", TokenType::RETURN},
-    {"super", TokenType::SUPER},
-    {"this", TokenType::THIS},
-    {"true", TokenType::TRUE},
-    {"var", TokenType::VAR},
-    {"while", TokenType::WHILE}
-};
-
-Scanner::Scanner(const std::string& source) : _source(source) {}
-
-Scanner::~Scanner() {}
-
-bool Scanner::isAtEnd() {
-    return _current >= _source.length();
-}
-
-char Scanner::advance() {
-    return _source[_current++];
-}
-
-void Scanner::addToken(TokenType type) {
-    std::string text = _source.substr(_start, _current - _start);
-    _tokens.push_back(Token{type, text, Literal(), _line});
-}
-
-void Scanner::addToken(TokenType type, Literal literal) {
-    std::string text = _source.substr(_start, _current - _start);
-    _tokens.push_back(Token{type, text, literal, _line});
-}
-
-bool Scanner::match(char expected) {
-    if (isAtEnd()) return false;
-    if (_source[_current] != expected) return false;
-    _current++;
-    return true;
-}
-
-char Scanner::peek() {
-    if (isAtEnd()) return '\0';
-    return _source[_current];
-}
-
-char Scanner::peekNext() {
-    if (_current + 1 >= _source.length()) return '\0';
-    return _source[_current + 1];
-}
-
-void Scanner::parseString() {
-    while (peek() != '"' && !isAtEnd()) {
-        if (peek() == '\n') ++_line;
-        advance();
+namespace clox {
+    
+    scanner_t::scanner_t (const std::string& source)
+      : m_source (source)
+      , m_end (source.length())
+    {
     }
 
-    if (isAtEnd()) {
-        errors::error(_line, "Unterminated string.");
-        return;
+    tokenlist_t scanner_t::scanTokens() {
+        // std::cout << "Scanning Tokens..." << std::endl;
+        while (!isAtEnd()) {
+            // We are at the beginning of the next lexeme
+            m_start = m_current;
+            scanToken();
+        }
+        m_tokens.emplace_back (token_t {token_type_e::EOF_TOKEN, "", "null", m_line});
+        return m_tokens;
     }
 
-    advance();
-    std::string value = _source.substr(_start + 1, _current - _start - 2);
-    addToken(TokenType::STRING, value);
-}
+    error_code_t scanner_t::getLastError (void)
+    {
+        return m_last_error;
+    }
 
-void Scanner::parseNumber() {
-    while (isDigit(peek())) advance();
+    void scanner_t::scanToken() {
+        char c = advance();
+        // std::cout << "Scanning Token " << c << std::endl;
+        switch (c) {
+            case '(': addToken (token_type_e::LEFT_PAREN, "null"); break;
+            case ')': addToken (token_type_e::RIGHT_PAREN, "null"); break;
+            case '{': addToken (token_type_e::LEFT_BRACE, "null"); break;
+            case '}': addToken (token_type_e::RIGHT_BRACE, "null"); break;
+            case ',': addToken (token_type_e::COMMA, "null"); break;
+            case '.': addToken (token_type_e::DOT, "null"); break;
+            case '-': addToken (token_type_e::MINUS, "null"); break;
+            case '+': addToken (token_type_e::PLUS, "null"); break;
+            case ';': addToken (token_type_e::SEMICOLON, "null"); break;
+            case '*': addToken (token_type_e::STAR, "null"); break;
+            case '!':
+                addToken(match('=') ? token_type_e::BANG_EQUAL : token_type_e::BANG, "null");
+                break;
+            case '=':
+                addToken(match('=') ? token_type_e::EQUAL_EQUAL : token_type_e::EQUAL, "null");
+                break;
+            case '<':
+                addToken(match('=') ? token_type_e::LESS_EQUAL : token_type_e::LESS, "null");
+                break;
+            case '>':
+                addToken(match('=') ? token_type_e::GREATER_EQUAL : token_type_e::GREATER, "null");
+                break;
+            case '/':
+                if (match('/')) {
+                    // A comment goes until the end of the line.
+                    while (peek() != '\n' && !isAtEnd()) advance();
+                } else {
+                    addToken(token_type_e::SLASH, "null");
+                }
+                break;
+            case '"': 
+                scan_string();
+                break;
+            case ' ':
+            case '\r':
+            case '\t':
+                // Ignore whitespace.
+                break;
+            case '\n':
+                m_line++;
+                break;
+            default:
+                if (isDigit(c)) {
+                    scan_number();
+                } else if (isAlpha(c)) {
+                    scan_identifier();
+                } else {
+                    std::string errline = "Unexpected character: " + std::string{c};
+                    error (m_line, errline);
+                    m_last_error = error_code_t::COMPILE_ERROR;
+                }
+                break;
+        }
+    }
 
-    if (peek() == '.' && isDigit(peekNext())) {
+    char scanner_t::advance() {
+        return m_source[m_current++];
+    }
+
+    bool scanner_t::match (char expected) {
+        if (isAtEnd()) return false;
+        if (m_source[m_current] != expected) return false;
+
+        m_current++;
+        return true;
+    }
+
+    char scanner_t::peek() {
+        if (isAtEnd()) return '\0';
+        return m_source[m_current];
+    }
+
+    char scanner_t::peekNext() {
+        if (m_current + 1 >= m_source.length()) return '\0';
+        return m_source[m_current + 1];
+    }
+
+    bool scanner_t::isAtEnd() {
+        return m_current >= m_end;
+    }
+
+    bool scanner_t::isDigit (char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    bool scanner_t::isAlpha (char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    }
+
+    bool scanner_t::isAlphaNumeric (char c) {
+        return isAlpha(c) || isDigit(c);
+    }
+
+    void scanner_t::addToken (token_type_e type, std::string literal) {
+        std::string t_text = m_source.substr (m_start, m_current-m_start);
+        // std::cout << "Adding Token [" << t_text << "]." << std::endl;
+        m_tokens.emplace_back (token_t {type, t_text, literal, m_line});
+    }
+
+    void scanner_t::scan_string() {
+        while (peek() != '"' && !isAtEnd()) {
+            if (peek() == '\n') m_line++;
+            advance();
+        }
+        if (isAtEnd()) {
+            error (m_line, "Unterminated string.");
+            m_last_error = error_code_t::COMPILE_ERROR;
+            return;
+        }
+        // The closing ".
         advance();
+        // Trim the surrounding quotes.
+        std::string value = m_source.substr (m_start+1, ((m_current-1) - (m_start+1)));
+        addToken(token_type_e::STRING_TOKEN, value);
+    }
 
+    void scanner_t::scan_number() {
+        bool isfloat = true;
         while (isDigit(peek())) advance();
-    }
 
-    addToken(TokenType::NUMBER, std::stod(_source.substr(_start, _current - _start)));
-}
-
-void Scanner::parseIdentifier() {
-    while (isWordChar(peek())) advance();
-
-    std::string text = _source.substr(_start, _current - _start);
-    TokenType type = TokenType::IDENTIFIER;
-    if (KEYWORDS.find(text) != KEYWORDS.end()) {
-        type = KEYWORDS.at(text);
-    }
-    addToken(type);
-}
-
-
-void Scanner::scanToken() {
-    char c = advance();
-    switch (c) {
-        case '(':
-            addToken(TokenType::LEFT_PAREN);
-            break;
-        case ')':
-            addToken(TokenType::RIGHT_PAREN);
-            break;
-        case '{':
-            addToken(TokenType::LEFT_BRACE);
-            break;
-        case '}':
-            addToken(TokenType::RIGHT_BRACE);
-            break;
-        case ',':
-            addToken(TokenType::COMMA);
-            break;
-        case '.':
-            addToken(TokenType::DOT);
-            break;
-        case '-':
-            addToken(TokenType::MINUS);
-            break;
-        case '+':
-            addToken(TokenType::PLUS);
-            break;
-        case ';':
-            addToken(TokenType::SEMICOLON);
-            break;
-        case '*':
-            addToken(TokenType::STAR);
-            break;
-        case '!':
-            addToken(match('=') ? TokenType::BANG_EQUAL : TokenType::BANG);
-            break;
-        case '=':
-            addToken(match('=') ? TokenType::EQUAL_EQUAL : TokenType::EQUAL);
-            break;
-        case '<':
-            addToken(match('=') ? TokenType::LESS_EQUAL : TokenType::LESS);
-            break;
-        case '>':
-            addToken(match('=') ? TokenType::GREATER_EQUAL : TokenType::GREATER);
-            break;
-        case '/':
-            if (match('/')) {
-                while (peek() != '\n' && !isAtEnd()) advance();
-            } else {
-                addToken(TokenType::SLASH);
+        // Look for a fractional part.
+        if (peek() == '.' && isDigit(peekNext())) {
+          // Consume the "."
+          advance();
+          isfloat = true;
+    
+          while (isDigit(peek())) advance();
+        }
+        
+        std::string number_as_string = m_source.substr (m_start, m_current-m_start);
+        double number_as_double = atof (number_as_string.c_str());
+        std::string double_as_string = std::to_string (number_as_double);
+        double_as_string.erase ( double_as_string.find_last_not_of('0') + 1, std::string::npos );
+        if (isfloat) {
+            if (double_as_string.back() == '.') {
+                double_as_string += "0";
             }
-            break;
-        case ' ':
-        case '\r':
-        case '\t':
-            break;
-        case '\n':
-            ++_line;
-            break;
-        case '"':
-            parseString();
-            break;
-        default:
-            if (isDigit(c)) {
-                parseNumber();
-            } else if (isWordStart(c)) {
-                parseIdentifier();
-            } else {
-                std::string message = "Unexpected character: " + std::string(1, c);
-                errors::error(_line, message);
+        }
+        else {
+            if (double_as_string.back() == '.') {
+                double_as_string.erase ( double_as_string.find_last_not_of('.') + 1, std::string::npos );
             }
-            break;
+        }
+        addToken(token_type_e::NUMBER, double_as_string);
     }
-}
 
-std::list<Token> Scanner::scanTokens() {
-    while (!isAtEnd()) {
-        _start = _current;
-        scanToken();
+    void scanner_t::scan_identifier (void) {
+        while (isAlphaNumeric(peek())) advance();
+        std::string ident_text = m_source.substr(m_start, m_current-m_start);
+        token_type_e ident_type;
+        if (ident_text == "and") addToken (token_type_e::AND_TOKEN, "null");
+        else if (ident_text == "class") addToken (token_type_e::CLASS_TOKEN, "null");
+        else if (ident_text == "else") addToken (token_type_e::ELSE_TOKEN, "null");
+        else if (ident_text == "false") addToken (token_type_e::FALSE_TOKEN, "null");
+        else if (ident_text == "for") addToken (token_type_e::FOR_TOKEN, "null");
+        else if (ident_text == "fun") addToken (token_type_e::FUN, "null");
+        else if (ident_text == "if") addToken (token_type_e::IF_TOKEN, "null");
+        else if (ident_text == "nil") addToken (token_type_e::NIL_TOKEN, "null");
+        else if (ident_text == "or") addToken (token_type_e::OR_TOKEN, "null");
+        else if (ident_text == "print") addToken (token_type_e::PRINT_TOKEN, "null");
+        else if (ident_text == "return") addToken (token_type_e::RETURN_TOKEN, "null");
+        else if (ident_text == "super") addToken (token_type_e::SUPER_TOKEN, "null");
+        else if (ident_text == "this") addToken (token_type_e::THIS_TOKEN, "null");
+        else if (ident_text == "true") addToken (token_type_e::TRUE_TOKEN, "null");
+        else if (ident_text == "var") addToken (token_type_e::VAR_TOKEN, "null");
+        else if (ident_text == "while") addToken (token_type_e::WHILE_TOKEN, "null");
+        else addToken (token_type_e::IDENTIFIER, "null");
     }
-    _tokens.push_back(Token{TokenType::END_OF_FILE, "", Literal(), _line});
-    return _tokens;
-}
+
+} // namespace clox

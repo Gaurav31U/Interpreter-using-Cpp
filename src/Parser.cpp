@@ -1,437 +1,469 @@
-#include "Parser.hpp"
-#include "Errors.hpp"
+#include "parser.h"
+#include <iostream>
+#include <memory>
+#include "exception.h"
+#include "expressions/assign.h"
+#include "expressions/binary.h"
+#include "expressions/call.h"
+#include "expressions/get.h"
+#include "expressions/grouping.h"
+#include "expressions/literal.h"
+#include "expressions/logical.h"
+#include "expressions/set.h"
+#include "expressions/super.h"
+#include "expressions/this.h"
+#include "expressions/unary.h"
+#include "expressions/variable.h"
+#include "expressions/block_stmt.h"
+#include "expressions/class_stmt.h"
+#include "expressions/expr_stmt.h"
+#include "expressions/function_stmt.h"
+#include "expressions/if_stmt.h"
+#include "expressions/print_stmt.h"
+#include "expressions/return_stmt.h"
+#include "expressions/var_stmt.h"
+#include "expressions/while_stmt.h"
+#include "utils.h"
 
-namespace syntax {
+namespace clox {
 
-std::shared_ptr<Expression> Parser::expression() {
-    return assignment();
-}
-
-std::shared_ptr<Expression> Parser::assignment() {
-    std::shared_ptr<Expression> expr = logic_or();
-    if (match({TokenType::EQUAL})) {
-        Token eq = previous();
-        std::shared_ptr<Expression> value = assignment();
-        if (expr != nullptr && std::holds_alternative<VariableExpression>(*expr)) {
-            VariableExpression v = std::get<VariableExpression>(*expr);
-            Token name = v.name;
-            return std::make_shared<Expression>(AssignExpression{name, value});
-        } else if (expr != nullptr && std::holds_alternative<GetExpression>(*expr)) {
-            GetExpression g = std::get<GetExpression>(*expr);
-            return std::make_shared<Expression>(SetExpression{g.object, g.name, value});
-        }
-        errors::error(eq, "Invalid assignment target.");
+    parser_t::parser_t (tokenlist_t tokens)
+      : m_tokens (tokens)
+    {
     }
-    return expr;
-}
-
-std::shared_ptr<Expression> Parser::logic_or() {
-    auto expr = logic_and();
-    while (match({TokenType::OR})) {
-        Token op = previous();
-        auto rightExpr = logic_and();
-        expr = std::make_shared<Expression>(LogicalExpression{expr, op, rightExpr});
-    }
-    return expr;
-}
-
-std::shared_ptr<Expression> Parser::logic_and() {
-    auto expr = equality();
-    while (match({TokenType::AND})) {
-        Token op = previous();
-        auto rightExpr = equality();
-        expr = std::make_shared<Expression>(LogicalExpression{expr, op, rightExpr});
-    }
-    return expr;
-}
-
-std::shared_ptr<Expression> Parser::equality() {
-    std::shared_ptr<Expression> expr1 = comparison();
-    while (match({TokenType::BANG_EQUAL, TokenType::EQUAL_EQUAL})) {
-        Token op = previous();
-        std::shared_ptr<Expression> expr2 = comparison();
-        expr1 = std::make_shared<Expression>(BinaryExpression{expr1, op, expr2});
-    }
-    return expr1;
-}
-
-std::shared_ptr<Expression> Parser::comparison() {
-    std::shared_ptr<Expression> expr1 = term();
-    while (match({TokenType::GREATER, TokenType::GREATER_EQUAL, TokenType::LESS, TokenType::LESS_EQUAL})) {
-        Token op = previous();
-        std::shared_ptr<Expression> expr2 = term();
-        expr1 = std::make_shared<Expression>(BinaryExpression{expr1, op, expr2});
-    }
-    return expr1;
-}
-
-std::shared_ptr<Expression> Parser::term() {
-    std::shared_ptr<Expression> expr1 = factor();
-    while (match({TokenType::PLUS, TokenType::MINUS})) {
-        Token op = previous();
-        std::shared_ptr<Expression> expr2 = factor();
-        expr1 = std::make_shared<Expression>(BinaryExpression{expr1, op, expr2});
-    }
-    return expr1;
-}
-
-std::shared_ptr<Expression> Parser::factor() {
-    std::shared_ptr<Expression> expr1 = unary();
-    while (match({TokenType::STAR, TokenType::SLASH})) {
-        Token op = previous();
-        std::shared_ptr<Expression> expr2 = unary();
-        expr1 = std::make_shared<Expression>(BinaryExpression{expr1, op, expr2});
-    }
-    return expr1;
-}
-
-std::shared_ptr<Expression> Parser::unary() {
-    if (match({TokenType::MINUS, TokenType::BANG})) {
-        Token op = previous();
-        std::shared_ptr<Expression> expr = unary();
-        return std::make_shared<Expression>(UnaryExpression{op, expr});
-    }
-    return call();
-}
-
-std::shared_ptr<Expression> Parser::finishCall(const std::shared_ptr<Expression>& callee) {
-    std::list<std::shared_ptr<Expression>> arguments;
-    if (!check(TokenType::RIGHT_PAREN)) {
-        do {
-            if (arguments.size() >= 255) {
-                errors::error(peek(), "Can't have more than 255 arguments.");
-            }
-            arguments.push_back(expression());
-        } while (match({TokenType::COMMA}));
-    }
-    Token paren = consume(TokenType::RIGHT_PAREN, "Expect ')' after arguments.");
-    return std::make_shared<Expression>(CallExpression{callee, paren, arguments});
-}
-
-std::shared_ptr<Expression> Parser::call() {
-    auto expr = primary();
-    while (true) {
-        if (match({TokenType::LEFT_PAREN})) {
-            expr = finishCall(expr);
-        } else if (match({TokenType::DOT})) {
-            Token name = consume(TokenType::IDENTIFIER, "Expect property name after '.'.");
-            expr = std::make_shared<Expression>(GetExpression{expr, name});
-        } else {
-            break;
-        }
-    }
-
-    return expr;
-}
-
-std::shared_ptr<Expression> Parser::primary() {
-    if (match({TokenType::FALSE})) {
-        return std::make_shared<Expression>(LiteralExpression{"false", false});
-    }
-    if (match({TokenType::TRUE})) {
-        return std::make_shared<Expression>(LiteralExpression{"true", true});
-    }
-    if (match({TokenType::NUMBER, TokenType::STRING, TokenType::NIL})) {
-        return std::make_shared<Expression>(LiteralExpression{previous().lexeme, previous().literal});
-    }
-    if (match({TokenType::IDENTIFIER})) {
-        return std::make_shared<Expression>(VariableExpression{previous()});
-    }
-    if (match({TokenType::LEFT_PAREN})) {
-        std::shared_ptr<Expression> innerExpr = expression();
-        consume(TokenType::RIGHT_PAREN, "Expect ')' after expression");
-        return std::make_shared<Expression>(GroupingExpression{innerExpr});
-    }
-    if (match({TokenType::SUPER})) {
-        Token keyword = previous();
-        consume(TokenType::DOT, "Expect '.' after 'super'.");
-        Token method = consume(TokenType::IDENTIFIER, "Expect superclass method name.");
-        return std::make_shared<Expression>(SuperExpression{keyword, method});
-    }
-    if (match({TokenType::THIS})) {
-        return std::make_shared<Expression>(ThisExpression{previous()});
-    }
-    throw error(peek(), "Expect expression.");
-}
-
-std::shared_ptr<Statement> Parser::declaration() {
-    try {
-        if (match({TokenType::VAR})) {
-            return varDeclaration();
-        }
-        if (match({TokenType::CLASS})) {
-            return classDeclaration();
-        }
-        if (match({TokenType::FUN})) {
-            return std::make_shared<Statement>(functionStatement("function"));
-        }
-        return statement();
-    } catch (ParseError error) {
-        synchronize();
-        return nullptr;
-    }
-}
-
-std::shared_ptr<Statement> Parser::statement() {
-    if (match({TokenType::FOR})) {
-        return forStatement();
-    }
-    if (match({TokenType::IF})) {
-        return ifStatement();
-    }
-    if (match({TokenType::PRINT})) {
-        return printStatement();
-    }
-    if (match({TokenType::RETURN})) {
-        return returnStatement();
-    }
-    if (match({TokenType::WHILE})) {
-        return whileStatement();
-    }
-    if (match({TokenType::LEFT_BRACE})) {
-        return std::make_shared<Statement>(BlockStatement{block()});
-    }
-    return exprStatement();
-}
-
-std::shared_ptr<Statement> Parser::varDeclaration() {
-    Token name = consume(TokenType::IDENTIFIER, "Expect variant name.");
-
-    std::shared_ptr<Expression> initializer = nullptr;
-    if (match({TokenType::EQUAL})) {
-        initializer = expression();
-    }
-    consume(TokenType::SEMICOLON, "Expect ';' after variable declaration.");
-    return std::make_shared<Statement>(VarStatement{name, initializer});
-}
-
-FunctionStatement Parser::functionStatement(const std::string& functionType) {
-    Token name = consume(TokenType::IDENTIFIER, "Expect " + functionType + " name.");
-    consume(TokenType::LEFT_PAREN, "Expect '(' after " + functionType + " name.");
-    std::list<Token> parameters;
-    if (!check(TokenType::RIGHT_PAREN)) {
-        do {
-            if (parameters.size() >= 255) {
-                errors:error(peek(), "Can't have more than 255 parameters.");
-            }
-            parameters.push_back(consume(TokenType::IDENTIFIER, "Expect parameter name."));
-        } while (match({TokenType::COMMA}));
-    }
-    consume(TokenType::RIGHT_PAREN, "Expect ')' after parameters.");
-
-    consume(TokenType::LEFT_BRACE, "Expect '{' before " + functionType + " body.");
-    auto body = block();
-    return FunctionStatement{name, parameters, body};
-}
-
-std::shared_ptr<Statement> Parser::classDeclaration() {
-    Token name = consume(TokenType::IDENTIFIER, "Expect class name.");
-
-    std::shared_ptr<VariableExpression> superclass = nullptr;
-    if (match({TokenType::LESS})) {
-        consume(TokenType::IDENTIFIER, "Expect superclass name.");
-        superclass = std::make_shared<VariableExpression>(VariableExpression{previous()});
-    }
-    consume(TokenType::LEFT_BRACE, "Expect '{' before class body.");
-
-    std::list<FunctionStatement> methods;
-    while(!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
-        methods.push_back(functionStatement("method"));
-    }
-
-    consume(TokenType::RIGHT_BRACE, "Expect '}' after class body.");
-    return std::make_shared<Statement>(ClassStatement{name, superclass, methods});
-}
-
-std::shared_ptr<Statement> Parser::printStatement() {
-    auto expr = expression();
-    consume(TokenType::SEMICOLON, "Expect ';' after value.");
-    return std::make_shared<Statement>(PrintStatement{expr});
-}
-
-std::shared_ptr<Statement> Parser::returnStatement() {
-    Token keyword = previous();
-    std::shared_ptr<Expression> expr = nullptr;
-    if (!check(TokenType::SEMICOLON)) {
-        expr = expression();
-    }
-    consume(TokenType::SEMICOLON, "Expect ';' after return value.");
-    return std::make_shared<Statement>(ReturnStatement{keyword, expr});
-}
-
-std::shared_ptr<Statement> Parser::exprStatement() {
-    auto expr = expression();
-    consume(TokenType::SEMICOLON, "Expect ';' after expression.");
-    return std::make_shared<Statement>(ExprStatement{expr});
-}
-
-std::list<std::shared_ptr<Statement>> Parser::block() {
-    std::list<std::shared_ptr<Statement>> statements;
-    while (!check(TokenType::RIGHT_BRACE) && !isAtEnd()) {
-        statements.push_back(declaration());
-    }
-
-    consume(TokenType::RIGHT_BRACE, "Expect '}' after block.");
-    return statements;
-}
-
-std::shared_ptr<Statement> Parser::ifStatement() {
-    consume(TokenType::LEFT_PAREN, "Expect '(' after 'if'.");
-    auto condition = expression();
-    consume(TokenType::RIGHT_PAREN, "Expect ')' after if condition.");
-
-    auto thenBranch = statement();
-    std::shared_ptr<Statement> elseBranch = nullptr;
-    if (match({TokenType::ELSE})) {
-        elseBranch = statement();
-    }
-    return std::make_shared<Statement>(IfStatement{condition, thenBranch, elseBranch});
-}
-
-std::shared_ptr<Statement> Parser::whileStatement() {
-    consume(TokenType::LEFT_PAREN, "Expect '(' after 'while'.");
-    auto condition = expression();
-    consume(TokenType::RIGHT_PAREN, "Expect ')' after condition.");
-    auto body = statement();
-    return std::make_shared<Statement>(WhileStatement{condition, body});
-}
-
-std::shared_ptr<Statement> Parser::forStatement() {
-    consume(TokenType::LEFT_PAREN, "Expect '(' after 'for'.");
-
-    std::shared_ptr<Statement> initializer;
-    if (match({TokenType::SEMICOLON})) {
-        initializer = nullptr;
-    } else if (match({TokenType::VAR})) {
-        initializer = varDeclaration();
-    } else {
-        initializer = exprStatement();
-    }
-
-    std::shared_ptr<Expression> condition = nullptr;
-    if (!check(TokenType::SEMICOLON)) {
-        condition = expression();
-    }
-    consume(TokenType::SEMICOLON, "Expect ';' after loop condition.");
 
     
-    std::shared_ptr<Expression> increment = nullptr;
-    if (!check(TokenType::RIGHT_PAREN)) {
-        increment = expression();
-    }
-    consume(TokenType::RIGHT_PAREN, "Expect ')' after for clauses.");
-
-    auto body = statement();
-
-    if (increment != nullptr) {
-        auto incrStatement = std::make_shared<Statement>(ExprStatement{increment});
-        body = std::make_shared<Statement>(BlockStatement{{body, incrStatement}});
-    }
-
-    if (condition == nullptr) {
-        condition = std::make_shared<Expression>(LiteralExpression{"true", true});
-    }
-    body = std::make_shared<Statement>(WhileStatement{condition, body});
-
-    if (initializer != nullptr) {
-        body = std::make_shared<Statement>(BlockStatement{{initializer, body}});
-    }
-
-    return body;
-}
-
-bool Parser::match(std::vector<TokenType> types) {
-    for (const auto& type : types) {
-        if (check(type)) {
-            advance();
-            return true;
+    statement_list_t parser_t::parse() {
+        statement_list_t program;
+        while (!isAtEnd()) {
+            program.emplace_back (parse_declaration());
         }
+        return program;
     }
-    return false;
-}
 
-bool Parser::check(TokenType type) {
-    if (isAtEnd()) {
+    error_code_t parser_t::getLastError (void)
+    {
+        return m_last_error;
+    }
+
+    bool parser_t::match (token_type_list_t types) {
+        for (auto t: types) {
+            if (check (t)) {
+                advance();
+                return true;
+            }
+        }
         return false;
     }
-    return peek().type == type;
-}
 
-bool Parser::isAtEnd() {
-    return _current > _tokens.size() || peek().type == TokenType::END_OF_FILE;
-}
-
-Token Parser::advance() {
-    if (!isAtEnd()) {
-        ++_current;
+    token_t parser_t::consume (token_type_e type, const std::string& message) {
+        if (check (type)) return advance();
+        m_last_error = error_code_t::COMPILE_ERROR;
+        std::string errmsg = parse_error (peek(), message);
+        std::cerr << errmsg << std::endl;
+        throw ParseError();
     }
-    return previous();
-}
 
-Token Parser::peek() {
-    return _tokens[_current];
-}
-
-Token Parser::previous() {
-    return _tokens[_current - 1];
-}
-
-Token Parser::consume(TokenType type, const std::string& message) {
-    if (!match({type})) {
-        auto err = error(peek(), message);
-        throw err;
-    }
-    return previous();
-}
-
-ParseError Parser::error(Token token, const std::string& message) {
-    errors::error(token, message);
-    return ParseError();
-}
-
-void Parser::synchronize() {
-    advance();
-
-    while(!isAtEnd()) {
-        if (previous().type == TokenType::SEMICOLON) return;
-
-        switch (peek().type) {
-            case TokenType::CLASS:
-            case TokenType::FUN:
-            case TokenType::VAR:
-            case TokenType::FOR:
-            case TokenType::IF:
-            case TokenType::WHILE:
-            case TokenType::PRINT:
-            case TokenType::RETURN:
-                return;
-            default:
-                break;
-        }
-
+    void parser_t::synchronize() {
+        // std::cout << "synchronizing..." << std::endl;
         advance();
-    }
-}
 
-std::shared_ptr<Expression> Parser::parseExpression() {
-    try {
-        auto expr = expression();
-        return expr;
-    } catch (ParseError error) {
-    }
-    return nullptr;
-}
-
-std::vector<std::shared_ptr<Statement>> Parser::parse() {
-    try {
-        std::vector<std::shared_ptr<Statement>> result;
         while (!isAtEnd()) {
-            result.push_back(declaration());
+          if (previous().m_type == token_type_e::SEMICOLON) return;
+    
+          switch (peek().m_type) {
+            case token_type_e::CLASS_TOKEN:
+            case token_type_e::FUN:
+            case token_type_e::VAR_TOKEN:
+            case token_type_e::FOR_TOKEN:
+            case token_type_e::IF_TOKEN:
+            case token_type_e::WHILE_TOKEN:
+            case token_type_e::PRINT_TOKEN:
+            case token_type_e::RETURN_TOKEN:
+              return;
+          }
+    
+          advance();
         }
-        return result;
-    } catch (ParseError error) {
     }
-    return {};
-}
 
-} // namespace syntax
+    bool parser_t::isAtEnd() {
+        return peek().m_type == token_type_e::EOF_TOKEN;
+    }
+
+    token_t parser_t::advance (void) {
+        if (!isAtEnd()) m_current += 1;
+        return previous();
+    }
+
+    token_t parser_t::peek() {
+        return m_tokens[m_current];
+    }
+
+    token_t parser_t::previous() {
+        return m_tokens[m_current - 1];
+    }
+
+    bool parser_t::check (token_type_e type) {
+        if (isAtEnd()) return false;
+        return peek().m_type == type;
+    }
+
+    stmt_t_ptr parser_t::parse_statement() {
+        if (match ({token_type_e::FOR_TOKEN})) return parse_for_statement();
+        if (match ({token_type_e::IF_TOKEN})) return parse_if_statement();
+        if (match ({token_type_e::WHILE_TOKEN})) return parse_while_statement();
+        if (match ({token_type_e::RETURN_TOKEN})) return parse_return_statement();
+        if (match ({token_type_e::PRINT_TOKEN})) return parse_print_statement();
+        if (match ({token_type_e::LEFT_BRACE})) return std::make_shared<block_stmt_t>(parse_block_statement());
+
+        return parse_expression_statement();
+    }
+
+    stmt_t_ptr parser_t::parse_print_statement() {
+        expr_t_ptr value = parse_expression();
+        consume (token_type_e::SEMICOLON, "Expect ';' after value.");
+        return std::make_shared<print_stmt_t> (value);
+    }
+
+    stmt_t_ptr parser_t::parse_expression_statement() {
+        expr_t_ptr value = parse_expression();
+        consume (token_type_e::SEMICOLON, "Expect ';' after expression.");
+        return std::make_shared<expr_stmt_t> (value);
+    }
+
+    stmt_t_ptr parser_t::parse_declaration() {
+        try {
+            if (match ({token_type_e::CLASS_TOKEN})) return parse_class_declaration();
+            if (match ({token_type_e::FUN})) return parse_function("function");
+            if (match ({token_type_e::VAR_TOKEN})) return parse_var_declaration();
+            return parse_statement();
+        }
+        catch (const ParseError& e) {
+            synchronize();
+            return nullptr;
+        }
+    }
+
+    stmt_t_ptr parser_t::parse_class_declaration() {
+        token_t name = consume (token_type_e::IDENTIFIER, "Expect class name.");
+        std::shared_ptr<variable_t> superclass = nullptr;
+        if (match ({token_type_e::LESS})) {
+            consume (token_type_e::IDENTIFIER, "Expect superclass name.");
+            superclass = std::make_shared<variable_t>(previous());
+        }
+        consume (token_type_e::LEFT_BRACE, "Expect '{' before class body.");
+        std::vector<function_stmt_ptr> methods;
+        while (!check (token_type_e::RIGHT_BRACE) && !isAtEnd()) {
+            methods.emplace_back (parse_function("method"));
+        }
+        consume (token_type_e::RIGHT_BRACE, "Expect '}' after class body.");
+        return std::make_shared<class_stmt_t>(name, superclass, methods);
+    }
+
+    stmt_t_ptr parser_t::parse_var_declaration() {
+        token_t name = consume(token_type_e::IDENTIFIER, "Expect variable name.");
+        expr_t_ptr initializer = nullptr;
+        if (match ({token_type_e::EQUAL})) {
+            initializer = parse_expression();
+        }
+
+        consume(token_type_e::SEMICOLON, "Expect ';' after variable declaration.");
+        return std::make_shared<var_stmt_t> (name, initializer);
+    }
+
+    std::vector<stmt_t_ptr> parser_t::parse_block_statement (void) {
+        std::vector<stmt_t_ptr> block;
+
+        while (!check(token_type_e::RIGHT_BRACE) && !isAtEnd()) {
+            block.emplace_back (parse_declaration());
+        }
+    
+        consume(token_type_e::RIGHT_BRACE, "Expect '}' after block.");
+        return block;
+    }
+
+    function_stmt_ptr parser_t::parse_function(std::string kind) {
+        token_t name = consume (token_type_e::IDENTIFIER, "Expect " + kind + " name.");
+        consume (token_type_e::LEFT_PAREN, "Expect '(' after " + kind + " name.");
+        std::vector<token_t> parameters;
+        if (!check (token_type_e::RIGHT_PAREN)) {
+            do {
+                if (parameters.size() >= 255) {
+                    auto errmsg = parse_error(peek(), "Can't have more than 255 parameters.");
+                    std::cerr << errmsg << std::endl;
+                    throw ParseError();
+                }
+                parameters.emplace_back (consume (token_type_e::IDENTIFIER, "Expect parameter name."));
+            }
+            while (match ({token_type_e::COMMA}));
+        }
+        consume (token_type_e::RIGHT_PAREN, "Expect ')' after parameters.");
+        consume (token_type_e::LEFT_BRACE, "Expect '{' before " + kind + " body.");
+        auto body = parse_block_statement();
+        return std::make_shared<function_stmt_t>(name, parameters, body);
+    }
+
+    stmt_t_ptr parser_t::parse_for_statement() {
+        consume (token_type_e::LEFT_PAREN, "Expect '(' after 'for'.");
+        stmt_t_ptr initializer;
+        if (match ({token_type_e::SEMICOLON})) {
+            initializer = nullptr;
+        } else if (match ({token_type_e::VAR_TOKEN})) {
+            initializer = parse_var_declaration();
+        } else {
+            initializer = parse_expression_statement();
+        }
+
+        expr_t_ptr condition = nullptr;
+        if (!check (token_type_e::SEMICOLON)) {
+            condition = parse_expression();
+        }
+        consume (token_type_e::SEMICOLON, "Expect ';' after loop condition.");
+
+        expr_t_ptr increment = nullptr;
+        if (!check (token_type_e::RIGHT_PAREN)) {
+            increment = parse_expression();
+        }
+        consume (token_type_e::RIGHT_PAREN, "Expect ')' after for clauses.");
+
+        stmt_t_ptr body = parse_statement();
+
+        if (increment != nullptr) {
+            stmt_t_ptr increment_expr_stmt = std::make_shared<expr_stmt_t>(increment);
+            statement_list_t bodylist;
+            bodylist.emplace_back (body);
+            bodylist.emplace_back (increment_expr_stmt);
+            body = std::make_shared<block_stmt_t> (bodylist);
+        }
+
+        if (condition == nullptr) condition = std::make_shared<literal_t>("true", expr_t_e::IS_BOOL);
+        body = std::make_shared<while_stmt_t>(condition, body);
+
+        if (initializer != nullptr) {
+            statement_list_t bodylist;
+            bodylist.emplace_back (initializer);
+            bodylist.emplace_back (body);
+            body = std::make_shared<block_stmt_t> (bodylist);
+        }
+
+        return body;
+    }
+
+    stmt_t_ptr parser_t::parse_if_statement() {
+        consume (token_type_e::LEFT_PAREN, "Expect '(' after 'if'.");
+        expr_t_ptr condition = parse_expression();
+        consume (token_type_e::RIGHT_PAREN, "Expect ')' after if condition.");
+        stmt_t_ptr thenBranch = parse_statement();
+        stmt_t_ptr elseBranch = nullptr;
+        if (match ({token_type_e::ELSE_TOKEN})) {
+            elseBranch = parse_statement();
+        }
+
+        return std::make_shared<if_stmt_t>(condition, thenBranch, elseBranch);
+    }
+
+    stmt_t_ptr parser_t::parse_while_statement (void) {
+        consume (token_type_e::LEFT_PAREN, "Expect '(' after 'while'.");
+        expr_t_ptr condition = parse_expression();
+        consume (token_type_e::RIGHT_PAREN, "Expect ')' after condition.");
+        stmt_t_ptr body = parse_statement();
+    
+        return std::make_shared<while_stmt_t>(condition, body);
+    }
+
+    stmt_t_ptr parser_t::parse_return_statement() {
+        token_t keyword = previous();
+        expr_t_ptr value = nullptr; //std::make_shared<literal_t>("nil", expr_t_e::IS_NIL);
+        if (!check (token_type_e::SEMICOLON)) {
+            value = parse_expression();
+        }
+        consume (token_type_e::SEMICOLON, "Expect ';' after return value.");
+        return std::make_shared<return_stmt_t>(keyword, value);
+    }
+
+    expr_t_ptr parser_t::parse_expression() {
+        return parse_assignment();
+    }
+
+    expr_t_ptr parser_t::parse_assignment() {
+        expr_t_ptr expr = parse_or();
+
+        if (match ({token_type_e::EQUAL})) {
+            token_t equals = previous();
+            expr_t_ptr value = parse_assignment();
+            bool expr_is_var_expr = (typeid(*expr) == typeid(variable_t));
+            bool expr_is_get_expr = (typeid(*expr) == typeid(get_t));
+            if (expr_is_var_expr) {
+                auto evp = dynamic_cast<variable_t*>(&*expr);
+                token_t name = evp->m_name;
+                return std::make_shared<assign_t>(name, value);
+            }
+            if (expr_is_get_expr) {
+                auto egp = dynamic_cast<get_t*>(&*expr);
+                return std::make_shared<set_t>(egp->m_object, egp->m_name, value);
+            }
+            std::string errmsg = parse_error (equals, "Invalid assignment target.");
+            std::cerr << errmsg << std::endl;
+            throw ParseError();
+        }
+    
+        return expr;
+    }
+
+    expr_t_ptr parser_t::parse_equality() {
+        expr_t_ptr expr = parse_comparison();
+
+        while (match ({token_type_e::BANG_EQUAL, token_type_e::EQUAL_EQUAL})) {
+          token_t op = previous();
+          expr_t_ptr right = parse_comparison();
+          expr = std::make_shared<binary_t> (expr, op, right, expr_t_e::IS_BOOL);
+        }
+    
+        return expr;
+    }
+
+    expr_t_ptr parser_t::parse_comparison() {
+        expr_t_ptr expr = parse_term();
+
+        while (match({token_type_e::GREATER, token_type_e::GREATER_EQUAL, token_type_e::LESS, token_type_e::LESS_EQUAL})) {
+            token_t op = previous();
+            expr_t_ptr right = parse_term();
+            expr = std::make_shared<binary_t> (expr, op, right, expr_t_e::IS_BOOL);
+        }
+    
+        return expr;
+    }
+
+    expr_t_ptr parser_t::parse_term() {
+        expr_t_ptr expr = parse_factor();
+
+        while (match({token_type_e::MINUS, token_type_e::PLUS})) {
+            token_t op = previous();
+            expr_t_ptr right = parse_factor();
+            expr = std::make_shared<binary_t> (expr, op, right, expr->m_expr_type);
+        }
+    
+        return expr;
+    }
+
+    expr_t_ptr parser_t::parse_factor() {
+        expr_t_ptr expr = parse_unary();
+
+        while (match({token_type_e::SLASH, token_type_e::STAR})) {
+            token_t op = previous();
+            expr_t_ptr right = parse_unary();
+            expr = std::make_shared<binary_t> (expr, op, right, expr->m_expr_type);
+        }
+
+        return expr;
+    }
+
+    expr_t_ptr parser_t::parse_unary()
+    {
+        if (match({token_type_e::BANG, token_type_e::MINUS}))
+        {
+            token_t op = previous();
+            expr_t_ptr right = parse_unary();
+            return std::make_shared<unary_t>(op, right);
+        }
+
+        return parse_call();
+    }
+
+    expr_t_ptr parser_t::parse_call()
+    {
+        expr_t_ptr expr = parse_primary();
+        while (true) {
+            if (match ({token_type_e::LEFT_PAREN})) {
+                expr = finish_call(expr);
+            }
+            else if (match ({token_type_e::DOT})) {
+                token_t name = consume (token_type_e::IDENTIFIER, "Expect property name after '.'.");
+                expr = std::make_shared<get_t>(expr, name);
+            }
+            else {
+                break;
+            }
+        }
+
+        return expr;
+    }
+
+    expr_t_ptr parser_t::parse_primary() {
+        if (match({token_type_e::FALSE_TOKEN})) return std::make_shared<literal_t> ("false", expr_t_e::IS_BOOL);
+        if (match({token_type_e::TRUE_TOKEN})) return std::make_shared<literal_t> ("true", expr_t_e::IS_BOOL);
+        if (match({token_type_e::NIL_TOKEN})) return std::make_shared<literal_t> ("nil", expr_t_e::IS_NIL);
+        if (match({token_type_e::STRING_TOKEN})) { return std::make_shared<literal_t> (previous().m_literal, expr_t_e::IS_STRING); }
+        if (match({token_type_e::NUMBER})) {
+            std::string double_as_string = previous().m_literal;
+            // std::cout << "parsing number1 [" << double_as_string << "]" << std::endl;
+            // double_as_string.erase ( double_as_string.find_last_not_of('0') + 1, std::string::npos );
+            // std::cout << "parsing number2 [" << double_as_string << "]" << std::endl;
+            // if (double_as_string.back() == '.') {
+            //     double_as_string.erase ( double_as_string.find_last_not_of('.') + 1, std::string::npos );
+            // }
+            // std::cout << "parsing number3 [" << double_as_string << "]" << std::endl;
+
+            return std::make_shared<literal_t> (double_as_string, expr_t_e::IS_NUM);
+        }
+        if (match ({token_type_e::SUPER_TOKEN})) {
+            token_t keyword = previous();
+            consume (token_type_e::DOT, "Expect '.' after 'super'.");
+            auto method = consume (token_type_e::IDENTIFIER, "Expect superclass method name.");
+            // std::cout << "Creating super token with keyword " << keyword.m_lexeme << " and call " << method.m_lexeme << std::endl;
+            return std::make_shared<super_t>(keyword, method);
+        }
+        if (match ({token_type_e::THIS_TOKEN})) return std::make_shared<this_t>(previous());
+        if (match ({token_type_e::IDENTIFIER})) return std::make_shared<variable_t>(previous());
+        if (match({token_type_e::LEFT_PAREN})) {
+            expr_t_ptr expr = parse_expression();
+            consume(token_type_e::RIGHT_PAREN, "Expect ')' after expression.");
+            return std::make_shared<grouping_t> (expr);
+        }
+        m_last_error = error_code_t::COMPILE_ERROR;
+        throw RuntimeError (peek(), "Expect expression.");
+    }
+
+    expr_t_ptr parser_t::parse_or() {
+        expr_t_ptr expr = parse_and();
+
+        while (match ({token_type_e::OR_TOKEN})) {
+          token_t op = previous();
+          expr_t_ptr right = parse_and();
+          expr = std::make_shared<logical_t>(expr, op, right);
+        }
+    
+        return expr;
+    }
+
+    expr_t_ptr parser_t::parse_and() {
+        expr_t_ptr expr = parse_equality();
+
+        while (match ({token_type_e::AND_TOKEN})) {
+          token_t op = previous();
+          expr_t_ptr right = parse_equality();
+          expr = std::make_shared<logical_t>(expr, op, right);
+        }
+    
+        return expr;
+    }
+
+    expr_t_ptr parser_t::finish_call (expr_t_ptr callee) {
+        std::vector<expr_t_ptr> arguments;
+        if (!check (token_type_e::RIGHT_PAREN)) {
+            do {
+                if (arguments.size() >= 255) {
+                    auto errmsg = parse_error(peek(), "Can't have more than 255 arguments.");
+                    std::cerr << errmsg << std::endl;
+                    throw ParseError();
+                }
+                arguments.emplace_back (parse_expression());
+            }
+            while (match ({token_type_e::COMMA}));
+        }
+        token_t paren = consume (token_type_e::RIGHT_PAREN, "Expect ')' after arguments.");
+        return std::make_shared<call_t>(callee, paren, arguments);
+    }
+
+} // namespace clox

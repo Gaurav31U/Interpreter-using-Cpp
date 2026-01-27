@@ -1,459 +1,478 @@
-#include "Interpreter.hpp"
+#include "interpreter.h"
 
+#include "expressions/assign.h"
+#include "expressions/binary.h"
+#include "expressions/call.h"
+#include "expressions/get.h"
+#include "expressions/grouping.h"
+#include "expressions/literal.h"
+#include "expressions/logical.h"
+#include "expressions/set.h"
+#include "expressions/super.h"
+#include "expressions/this.h"
+#include "expressions/unary.h"
+#include "expressions/variable.h"
+#include "expressions/block_stmt.h"
+#include "expressions/class_stmt.h"
+#include "expressions/expr_stmt.h"
+#include "expressions/if_stmt.h"
+#include "expressions/print_stmt.h"
+#include "expressions/return_stmt.h"
+#include "expressions/var_stmt.h"
+#include "expressions/while_stmt.h"
+#include "utils.h"
 #include <iostream>
-#include <unordered_set>
+#include "exception.h"
+#include "astprinter.h"
+#include "lox_function.h"
+#include "lox_class.h"
+#include "lox_instance.h"
 
-#include "Classes.hpp"
-#include "Errors.hpp"
-#include "Functions.hpp"
-#include "PrintVisitor.hpp"
-#include "Resolver.hpp"
+namespace clox {
 
-namespace eval {
+interpreter_t::interpreter_t ()
+{
+    m_globals = std::make_shared<Environment>();
+    m_environment = m_globals;
+    m_clock_fct = std::make_shared<clock_fct>();
+    m_globals->define ("clock", m_clock_fct);
+    m_dump_fct = std::make_shared<dump_fct>();
+    m_globals->define ("dump", m_dump_fct);
 
-Interpreter::Interpreter() {
-    auto cl = std::make_shared<Clock>();
-    _globals->define("clock", cl);
 }
 
-static const std::unordered_set<TokenType> NUMBER_BINARY_OPS = {TokenType::MINUS, TokenType::STAR, TokenType::SLASH, TokenType::GREATER, TokenType::GREATER_EQUAL, TokenType::LESS, TokenType::LESS_EQUAL};
-
-struct LiteralToObjectVisitor {
-    Object operator()(void* ptr) {
-        return ptr;
-    }
-    Object operator()(double num) {
-        return num;
-    }
-    Object operator()(bool b) {
-        return b;
-    }
-    Object operator()(const std::string& c) {
-        return c;
-    }
-};
-
-struct PrintObjectVisitor {
-    void operator()(void* ptr) {
-        std::cout << "nil";
-    }
-    void operator()(double num) {
-        if (num > 1e6) {
-            std::stringstream ss;
-            ss << std::fixed << num;
-            std::string result = ss.str();
-            while (result.back() == '0' || result.back() == '.') {
-                result.pop_back();
-            }
-            std::cout << result;
-        } else {
-            std::cout << num;
-        }
-    }
-    void operator()(bool b) {
-        std::cout << (b ? "true" : "false");
-    }
-    void operator()(const std::string& c) {
-        std::cout << c;
-    }
-    void operator()(const std::shared_ptr<LoxCallable>& func) {
-        std::cout << func->toString();
-    }
-    void operator()(const std::shared_ptr<LoxClass>& klass) {
-        std::cout << klass->toString();
-    }
-    void operator()(const std::shared_ptr<LoxInstance>& instance) {
-        std::cout << instance->toString();
-    }
-};
-
-void printObject(const Object& o) {
-    std::visit(PrintObjectVisitor{}, o);
-}
-
-struct CallableObjectVisitor {
-    LoxCallable* operator()(void* ptr) {
-        return nullptr;
-    }
-    LoxCallable* operator()(double num) {
-        return nullptr;
-    }
-    LoxCallable* operator()(bool b) {
-        return nullptr;
-    }
-    LoxCallable* operator()(const std::string& c) {
-        return nullptr;
-    }
-    LoxCallable* operator()(const std::shared_ptr<LoxCallable>& func) {
-        return func.get();
-    }
-    LoxCallable* operator()(const std::shared_ptr<LoxClass>& klass) {
-        return (LoxCallable*)(klass.get());
-    }
-    LoxCallable* operator()(const std::shared_ptr<LoxInstance>& instance) {
-        return nullptr;
-    }
-};
-
-LoxCallable* getCallable(const Object& o) {
-    return std::visit(CallableObjectVisitor{}, o);
-}
-
-struct TruthVisitor {
-    bool operator()(void* ptr) {
-        return false;
-    }
-    bool operator()(double num) {
-        return true;
-    }
-    bool operator()(bool b) {
-        return b;
-    }
-    bool operator()(const std::string& c) {
-        return true;
-    }
-    bool operator()(const std::shared_ptr<LoxCallable>& func) {
-        return true;
-    }
-    bool operator()(const std::shared_ptr<LoxClass>& klass) {
-        return true;
-    }
-    bool operator()(const std::shared_ptr<LoxInstance>& instance) {
-        return true;
-    }
-};
-
-struct ExprInterpreter {
-    Object operator()(const syntax::BinaryExpression& expr);
-    Object operator()(const syntax::CallExpression& expr);
-    Object operator()(const syntax::GetExpression& expr);
-    Object operator()(const syntax::UnaryExpression& expr);
-    Object operator()(const syntax::LiteralExpression& expr);
-    Object operator()(const syntax::GroupingExpression& expr);
-    Object operator()(const syntax::VariableExpression& expr);
-    Object operator()(const syntax::AssignExpression& expr);
-    Object operator()(const syntax::LogicalExpression& expr);
-    Object operator()(const syntax::SetExpression& expr);
-    Object operator()(const syntax::SuperExpression& expr);
-    Object operator()(const syntax::ThisExpression& expr);
-
-    Interpreter* _interpreter;
-};
-
-Object ExprInterpreter::operator()(const syntax::BinaryExpression& expr) {
-    Object left = std::visit(*this, *expr.left);
-    Object right = std::visit(*this, *expr.right);
-
-    if (expr.op.type == TokenType::EQUAL_EQUAL) {
-        return left == right;
-    } else if (expr.op.type == TokenType::BANG_EQUAL) {
-        return left != right;
-    }
-
-    double* leftDouble = std::get_if<double>(&left);
-    double* rightDouble = std::get_if<double>(&right);
-    if (leftDouble != nullptr && rightDouble != nullptr) {
-        switch (expr.op.type) {
-            case TokenType::GREATER:
-                return *leftDouble > *rightDouble;
-            case TokenType::GREATER_EQUAL:
-                return *leftDouble >= *rightDouble;
-            case TokenType::LESS:
-                return *leftDouble < *rightDouble;
-            case TokenType::LESS_EQUAL:
-                return *leftDouble <= *rightDouble;
-            case TokenType::PLUS:
-                return *leftDouble + *rightDouble;
-            case TokenType::MINUS:
-                return *leftDouble - *rightDouble;
-            case TokenType::STAR:
-                return *leftDouble * *rightDouble;
-            case TokenType::SLASH:
-                return *leftDouble / *rightDouble;
-            default:
-                throw std::runtime_error("Panic! Impossible operator for two numbers: " + expr.op.lexeme);
-        }
-    } else if (NUMBER_BINARY_OPS.count(expr.op.type) > 0) {
-        throw RuntimeError(expr.op, "Operands must be numbers.");
-    }
-
-    if (expr.op.type == TokenType::PLUS) {
-        std::string* leftString = std::get_if<std::string>(&left);
-        std::string* rightString = std::get_if<std::string>(&right);
-        if (leftString != nullptr && rightString != nullptr) {
-            return *leftString + *rightString;
-        }
-        throw RuntimeError(expr.op, "Operands must be two numbers or two strings.");
-    }
-    throw std::runtime_error("Panic! Invalid binary expression");
-}
-
-Object ExprInterpreter::operator()(const syntax::CallExpression& expr) {
-    Object callee = std::visit(*this, *expr.callee);
-    std::list<Object> arguments;
-    for (const auto& argument : expr.arguments) {
-        arguments.push_back(std::visit(*this, *argument));
-    }
-
-    LoxCallable* func = getCallable(callee);
-    if (func != nullptr) {
-        size_t arity = func->arity();
-        if (arguments.size() != arity) {
-            throw RuntimeError(expr.paren, "Expected " + std::to_string(arity) + " arguments but got " + std::to_string(arguments.size()) + ".");
-        }
-        return func->call(_interpreter, arguments);
-    } else {
-        throw RuntimeError(expr.paren, "Can only call functions and classes.");
-    }
-}
-
-Object ExprInterpreter::operator()(const syntax::GetExpression& expr) {
-    Object object = std::visit(*this, *expr.object);
-    std::shared_ptr<LoxInstance>* instance = std::get_if<std::shared_ptr<LoxInstance>>(&object);
-    if (instance != nullptr) {
-        return (*instance)->get(expr.name);
-    }
-
-    throw RuntimeError(expr.name, "Only instances have properties.");
-}
-
-Object ExprInterpreter::operator()(const syntax::UnaryExpression& expr) {
-    Object o = std::visit(*this, *expr.right);
-    if (expr.op.type == TokenType::MINUS) {
-        double* oVal = std::get_if<double>(&o);
-        if (oVal != nullptr) {
-            return -1.0 * (*oVal);
-        } else {
-            throw (RuntimeError{expr.op, "Operand must be a number."});
-        }
-    } else if (expr.op.type == TokenType::BANG) {
-        bool bVal = std::visit(TruthVisitor{}, o);
-        return !bVal;
-    }
-    throw std::runtime_error("Panic! Impossible use of neither MINUS or BANG with unary: " + expr.op.lexeme);
-}
-
-Object ExprInterpreter::operator()(const syntax::LiteralExpression& expr) {
-    return std::visit(LiteralToObjectVisitor{}, expr.value);
-}
-
-Object ExprInterpreter::operator()(const syntax::GroupingExpression& expr) {
-    return std::visit(*this, *expr.expression);
-}
-
-Object ExprInterpreter::operator()(const syntax::VariableExpression& expr) {
-    // return _interpreter->_env->get(expr.name);
-    return _interpreter->lookUpVariable(expr.name, (syntax::Expression*)(&expr));
-}
-
-Object ExprInterpreter::operator()(const syntax::AssignExpression& expr) {
-    Object value = std::visit(*this, *expr.value);
-
-    auto it = _interpreter->_locals.find((syntax::Expression*)(&expr));
-    if (it != _interpreter->_locals.end()) {
-        _interpreter->_env->assignAt(it->second, expr.name, value);
-    } else {
-        _interpreter->_globals->assign(expr.name, value);
-    }
-    // _interpreter->_env->assign(expr.name, value);
-    return value;
-}
-
-Object ExprInterpreter::operator()(const syntax::LogicalExpression& expr) {
-    Object value = std::visit(*this, *expr.left);
-    bool result = std::visit(TruthVisitor{}, value);
-    if (expr.op.type == TokenType::OR) {
-        if (result) {
-            return value;
-        } else {
-            return std::visit(*this, *expr.right);
-        }
-    } else {
-        if (!result) {
-            return value;
-        } else {
-            return std::visit(*this, *expr.right);
-        }
-    }
-}
-
-Object ExprInterpreter::operator()(const syntax::SetExpression& expr) {
-    Object object = std::visit(*this, *expr.object);
-    std::shared_ptr<LoxInstance>* instance = std::get_if<std::shared_ptr<LoxInstance>>(&object);
-    if (instance != nullptr) {
-        Object value = std::visit(*this, *expr.value);
-        (*instance)->set(expr.name, value);
-        return value;
-    }
-
-    throw RuntimeError(expr.name, "Only instances have fields.");
-}
-
-Object ExprInterpreter::operator()(const syntax::SuperExpression& expr) {
-    int distance = _interpreter->_locals.at((syntax::Expression*)(&expr));
-    auto superclass = std::get<std::shared_ptr<LoxClass>>(_interpreter->_env->getAt(distance, "super"));
-    auto object = std::get<std::shared_ptr<LoxInstance>>(_interpreter->_env->getAt(distance - 1, "this"));
-    auto method = superclass->findMethod(expr.method.lexeme);
-
-    if (method == nullptr) {
-        throw RuntimeError(expr.method, "Undefined property '" + expr.method.lexeme + "'.");
-    }
-    return method->bind(object);
-}
-
-Object ExprInterpreter::operator()(const syntax::ThisExpression& expr) {
-    return _interpreter->lookUpVariable(expr.keyword, (syntax::Expression*)(&expr));
-}
-
-
-struct StatementInterpreter {
-    void operator()(const syntax::PrintStatement& statement);
-    void operator()(const syntax::ClassStatement& statement);
-    void operator()(const syntax::ExprStatement& statement);
-    void operator()(const syntax::FunctionStatement& statement);
-    void operator()(const syntax::VarStatement& statement);
-    void operator()(const syntax::BlockStatement& statement);
-    void operator()(const syntax::IfStatement& statement);
-    void operator()(const syntax::ReturnStatement& statement);
-    void operator()(const syntax::WhileStatement& statement);
-
-    void executeBlock(const std::list<std::shared_ptr<syntax::Statement>>& statements, std::shared_ptr<Environment> env);
-
-    Interpreter* _interpreter;
-};
-
-void StatementInterpreter::operator()(const syntax::PrintStatement& statement) {
-    Object o = std::visit(ExprInterpreter{_interpreter}, *statement.expression);
-    printObject(o);
-    std::cout << std::endl;
-}
-
-void StatementInterpreter::operator()(const syntax::ClassStatement& statement) {
-    Object superclass = nullptr;
-    if (statement.superclass != nullptr) {
-        superclass = (ExprInterpreter{_interpreter})(*statement.superclass);
-        if (!std::holds_alternative<std::shared_ptr<LoxClass>>(superclass)) {
-            throw RuntimeError(statement.superclass->name, "Superclass must be a class.");
-        }
-    }
-
-    _interpreter->_env->define(statement.name.lexeme, nullptr);
-
-    if (statement.superclass != nullptr) {
-        _interpreter->_env = std::make_shared<Environment>(_interpreter->_env);
-        _interpreter->_env->define("super", superclass);
-    }
-
-    std::unordered_map<std::string, std::shared_ptr<LoxFunction>> methods;
-    for (const auto& method : statement.methods) {
-        methods[method.name.lexeme] = std::make_shared<LoxFunction>(method, _interpreter->_env, method.name.lexeme == "init");
-    }
-    std::shared_ptr<LoxClass> sup = nullptr;
-    if (statement.superclass != nullptr) {
-        sup = std::get<std::shared_ptr<LoxClass>>(superclass);
-    }
-    auto klass = std::make_shared<LoxClass>(statement.name.lexeme, sup, methods);
-
-    if (statement.superclass != nullptr) {
-        _interpreter->_env = _interpreter->_env->getEnclosing();
-    }
-
-    _interpreter->_env->assign(statement.name, klass);
-}
-
-void StatementInterpreter::operator()(const syntax::ExprStatement& statement) {
-    std::visit(ExprInterpreter{_interpreter}, *statement.expression);
-}
-
-void StatementInterpreter::operator()(const syntax::FunctionStatement& statement) {
-    auto func = std::make_shared<LoxFunction>(statement, _interpreter->_env, false);
-    _interpreter->_env->define(statement.name.lexeme, func);
-}
-
-void StatementInterpreter::operator()(const syntax::VarStatement& statement) {
-    Object value = nullptr;
-    if (statement.initializer != nullptr) {
-        value = std::visit(ExprInterpreter{_interpreter}, *statement.initializer);
-    }
-
-    _interpreter->_env->define(statement.name.lexeme, value);
-}
-
-void StatementInterpreter::operator()(const syntax::IfStatement& statement) {
-    auto conditionResult = std::visit(ExprInterpreter{_interpreter}, *statement.condition);
-    bool result = std::visit(TruthVisitor{}, conditionResult);
-    if (result) {
-        std::visit(*this, *statement.thenBranch);
-    } else if (statement.elseBranch != nullptr) {
-        std::visit(*this, *statement.elseBranch);
-    }
-}
-
-void StatementInterpreter::operator()(const syntax::ReturnStatement& statement) {
-    Object value = nullptr;
-    if (statement.value != nullptr) {
-        value = std::visit(ExprInterpreter{_interpreter}, *statement.value);
-    }
-    throw Return(value);
-}
-
-void StatementInterpreter::operator()(const syntax::WhileStatement& statement) {
-    ExprInterpreter exprInterpreter{_interpreter};
-    TruthVisitor truthVisitor;
-    Object exprResult = std::visit(exprInterpreter, *statement.condition);
-    bool exprTrue = std::visit(truthVisitor, exprResult);
-    while (exprTrue) {
-        std::visit(*this, *statement.body);
-        exprResult = std::visit(exprInterpreter, *statement.condition);
-        exprTrue = std::visit(truthVisitor, exprResult);
-    }
-}
-
-void StatementInterpreter::executeBlock(const std::list<std::shared_ptr<syntax::Statement>>& statements, std::shared_ptr<Environment> env) {
-    auto previous = _interpreter->_env;
-    _interpreter->_env = env;
+std::string interpreter_t::interpret (statement_list_t program)
+{
     try {
-        for (const auto& statement : statements) {
-            std::visit(*this, *statement);
+        for (const auto& s: program) {
+            execute (s);
         }
-    } catch (const Return& e) {
-        _interpreter->_env = previous;
+    }
+    catch (clox::RuntimeError& e) {
+        throw (e);
+    }
+    return "";
+}
+
+env_var_t_ptr interpreter_t::evaluate (expr_t_ptr expr) {
+    expr->accept (this);
+    return m_interpreted_value;
+}
+
+void interpreter_t::resolve (expr_t* expr, size_t depth) {
+    // std::cout << "DBG Resolving [" << expr << "] (" << static_cast<int>(expr->m_expr_type) << ") in local scope with depth " << depth << std::endl;
+    m_locals.insert ({expr, depth});
+}
+
+void interpreter_t::visitBaseExpr (expr_t& expr) {
+}
+
+void interpreter_t::visitAssignExpr (assign_t& expr) {
+    auto value = evaluate(expr.m_value);
+    auto locals_expr = m_locals.find (&expr);
+    if (locals_expr != m_locals.end()) {
+        size_t distance = locals_expr->second;
+        m_environment->assignAt (distance, expr.m_name, value);
+    } else {
+        m_environment->assign (expr.m_name, value);
+    }
+
+    m_interpreted_value = value;
+}
+
+void interpreter_t::visitBinaryExpr (binary_t& expr) {
+    env_var_t_ptr left = evaluate (expr.m_left);
+    env_var_t_ptr right = evaluate (expr.m_right);
+    // std::cout << "Interpret Binary expression of type " << static_cast<int>(expr.m_expr_type) << "." << std::endl;
+    switch (expr.m_operator.m_type) {
+        case token_type_e::STAR:
+            checkNumberOperands(expr.m_operator, left->type, right->type);
+            m_interpreted_value = std::make_shared<env_var_t>(stuff_double_in_string(atof(left->value.c_str()) * atof(right->value.c_str())), expr_t_e::IS_NUM);
+            return;
+        case token_type_e::SLASH:
+            checkNumberOperands(expr.m_operator, left->type, right->type);
+            m_interpreted_value = std::make_shared<env_var_t>(stuff_double_in_string(atof(left->value.c_str()) / atof(right->value.c_str())), expr_t_e::IS_NUM);
+            return;
+        case token_type_e::PLUS:
+            if ((left->type == expr_t_e::IS_STRING) && (right->type == expr_t_e::IS_STRING)) {
+                m_interpreted_value = std::make_shared<env_var_t>(left->value + right->value, expr_t_e::IS_STRING);
+            }
+            else if ((left->type == expr_t_e::IS_NUM) && (right->type == expr_t_e::IS_NUM)) {
+                m_interpreted_value = std::make_shared<env_var_t>(stuff_double_in_string(atof(left->value.c_str()) + atof(right->value.c_str())), expr_t_e::IS_NUM);
+            }
+            else {
+                std::cerr << "Operands must be two numbers or two strings [" << static_cast<int>(left->type) << "]-[" << static_cast<int>(right->type) << "]." << std::endl;
+                throw (RuntimeError (expr.m_operator, "Operands must be two numbers or two strings."));
+            }
+            return;
+        case token_type_e::MINUS:
+            checkNumberOperands(expr.m_operator, left->type, right->type);
+            m_interpreted_value = std::make_shared<env_var_t>(stuff_double_in_string(atof(left->value.c_str()) - atof(right->value.c_str())), expr_t_e::IS_NUM);
+            return;
+        case token_type_e::GREATER:
+            checkNumberOperands(expr.m_operator, left->type, right->type);
+            m_interpreted_value = std::make_shared<env_var_t>((std::atof(left->value.c_str()) > std::atof(right->value.c_str())) ? "true" : "false", expr_t_e::IS_BOOL);
+            return;
+        case token_type_e::GREATER_EQUAL:
+            checkNumberOperands(expr.m_operator, left->type, right->type);
+            m_interpreted_value = std::make_shared<env_var_t>((std::atof(left->value.c_str()) >= std::atof(right->value.c_str())) ? "true" : "false", expr_t_e::IS_BOOL);
+            return;
+        case token_type_e::LESS:
+            checkNumberOperands(expr.m_operator, left->type, right->type);
+            m_interpreted_value = std::make_shared<env_var_t>((std::atof(left->value.c_str()) < std::atof(right->value.c_str())) ? "true" : "false", expr_t_e::IS_BOOL);
+            return;
+        case token_type_e::LESS_EQUAL:
+            checkNumberOperands(expr.m_operator, left->type, right->type);
+            m_interpreted_value = std::make_shared<env_var_t>((std::atof(left->value.c_str()) <= std::atof(right->value.c_str())) ? "true" : "false", expr_t_e::IS_BOOL);
+            return;
+        case token_type_e::EQUAL_EQUAL:
+            if (left->type != right->type) {
+                m_interpreted_value = std::make_shared<env_var_t>("false", expr_t_e::IS_BOOL);
+                return;
+            }
+            m_interpreted_value = std::make_shared<env_var_t>((left->value == right->value) ? "true" : "false", expr_t_e::IS_BOOL);
+            return;
+        case token_type_e::BANG_EQUAL:
+            m_interpreted_value = std::make_shared<env_var_t>((left->value != right->value) ? "true" : "false", expr_t_e::IS_BOOL);
+            return;
+    }
+    m_interpreted_value = std::make_shared<env_var_t>("", expr_t_e::IS_NIL);
+}
+
+void interpreter_t::visitCallExpr (call_t& expr) {
+    env_var_t_ptr callee = evaluate (expr.m_callee);
+    // std::cout << "Interpreter: visit call " << static_cast<int>(expr.m_callee->m_expr_type) << " - " << static_cast<int>(callee->type) << std::endl;
+
+    std::vector<env_var_t_ptr> arguments;
+    for (auto e: expr.m_arguments) {
+        arguments.emplace_back (evaluate (e));
+    }
+
+    // LoxCallable function = (LoxCallable)callee;
+    if ((callee->type != expr_t_e::IS_CALLABLE) && (callee->type != expr_t_e::IS_CLASS)) {
+        // std::cout << "cant call non-functions and non-classes " << static_cast<int>(callee->type) << std::endl;
+        std::string klassname = "klass_" + callee->value;
+        auto callee2 = m_environment->get (token_t{token_type_e::CLASS_TOKEN, klassname, klassname, 0});
+        if ((callee2->type != expr_t_e::IS_CALLABLE) && (callee2->type != expr_t_e::IS_CLASS)) {
+            throw RuntimeError(expr.m_paren, "Can only call functions and classes, but is " + std::to_string(static_cast<int>(callee->type)) + " - " + callee->value);
+        }
+        else {
+            callee = callee2;
+        }
+        
+    }
+    LoxCallable* callee_cast = dynamic_cast<LoxCallable*>(&*callee);
+    if (arguments.size() != callee_cast->arity()) {
+        throw RuntimeError (expr.m_paren, "Expected " +
+            std::to_string(callee_cast->arity()) + " arguments but got " +
+            std::to_string(arguments.size()) + ".");
+    }
+    // std::cout << "Interpreter: going to call " << callee_cast->value << std::endl;
+    m_interpreted_value = callee_cast->call (this, arguments);
+}
+
+void interpreter_t::visitGetExpr (get_t& expr) {
+    auto object = evaluate (expr.m_object);
+    if (typeid(*object) == typeid(lox_instance)) {
+        // std::cout << " Get expr: [" << object->value << "] is of type lox_instance" << std::endl;
+        auto inst = dynamic_cast<lox_instance&>(*object);
+        m_interpreted_value = inst.get (expr.m_name);
+    }
+    else {
+        // std::cout << " Get expr: [" << object->value << "] is NOT of type lox_instance" << std::endl;
+        throw RuntimeError(expr.m_name, "Only instances have properties.");
+    }
+}
+
+void interpreter_t::visitGroupingExpr (grouping_t& expr) {
+    m_interpreted_value = evaluate (expr.m_expression);
+}
+
+void interpreter_t::visitLiteralExpr (literal_t& expr) {
+    if (expr.m_value.size() > 2) {
+        if (expr.m_value.substr(expr.m_value.size()-2) == ".0") {
+            m_interpreted_value = std::make_shared<env_var_t>(expr.m_value.substr(0, expr.m_value.size()-2), expr_t_e::IS_NUM);
+            return;
+        }
+    }
+    m_interpreted_value = std::make_shared<env_var_t>(expr.m_value, expr.m_expr_type);
+}
+
+void interpreter_t::visitLogicalExpr (logical_t& expr) {
+    auto left = evaluate(expr.m_left);
+
+    if (expr.m_operator.m_type == token_type_e::OR_TOKEN) {
+      if (isTruthy(left)) {
+        m_interpreted_value = left;
+        return;
+      }
+    } else {
+      if (!isTruthy(left)) {
+        m_interpreted_value = left;
+        return;
+      }
+    }
+    m_interpreted_value = evaluate(expr.m_right);
+}
+
+void interpreter_t::visitSetExpr (set_t& expr) {
+    // std::cout << "Interpreter going to set " << expr.m_name.m_lexeme << " on instance" << std::endl;
+    auto object = evaluate (expr.m_object);
+    // std::cout << "instance [" << &(*object) << "]" << std::endl;
+    if (typeid(*object) != typeid(lox_instance)) {
+        throw RuntimeError (expr.m_name, "Only instances have fields.");
+    }
+    auto value = evaluate (expr.m_value);
+    auto inst = dynamic_cast<lox_instance*>(&*object);
+    // std::cout << "Interpreter setting " << expr.m_name.m_lexeme << " on instance [" << &inst << "]" << std::endl;
+    // inst->print_fields();
+    inst->set (expr.m_name, value);
+    m_interpreted_value = value;
+}
+
+void interpreter_t::visitSuperExpr (super_t& expr) {
+    // std::cout << "Interpreter visit super." << std::endl;
+    // expr.accept (&m_ast_printer);
+    auto locals_expr = m_locals.find (&expr);
+    if (locals_expr != m_locals.end()) {
+        size_t distance = locals_expr->second;
+        auto env_sup = m_environment->getAt (distance, token_t {token_type_e::SUPER_TOKEN, "super", "super", 0});
+        // std::cout << "env_sup " << env_sup->value << std::endl;
+        auto superclass = dynamic_cast<lox_class*>(&*env_sup);
+        auto obj_this = m_environment->getAt (distance-1, token_t {token_type_e::THIS_TOKEN, "this", "this", 0});
+        // std::cout << "obj_this " << obj_this->value << std::endl;
+        auto obj = dynamic_cast<lox_instance*>(&*obj_this);
+
+        auto method = superclass->findMethod (expr.m_method.m_lexeme);
+        if (method == nullptr) {
+            throw RuntimeError (expr.m_method, "Undefined property '" + expr.m_method.m_lexeme + "'.");
+        }
+        m_interpreted_value = method->bind(std::make_shared<lox_instance>(*obj));
+    }
+}
+
+void interpreter_t::visitThisExpr (this_t& expr) {
+    m_interpreted_value = lookupVariable (expr.m_keyword, &expr);
+    m_interpreted_value->type = expr_t_e::IS_THIS;
+}
+
+void interpreter_t::visitUnaryExpr (unary_t& expr) {
+    env_var_t_ptr right = evaluate (expr.m_right);
+    switch (expr.m_operator.m_type) {
+    case token_type_e::BANG:
+        if (!isTruthy (right)) {
+            m_interpreted_value = std::make_shared<env_var_t>("true", expr_t_e::IS_BOOL);
+            return;
+        }
+        m_interpreted_value = std::make_shared<env_var_t>("false", expr_t_e::IS_BOOL);
+        return;
+    case token_type_e::MINUS:
+        checkNumberOperand (expr.m_operator, expr.m_right->m_expr_type);
+        m_interpreted_value = std::make_shared<env_var_t>(stuff_double_in_string(-std::atof(right->value.c_str())), expr_t_e::IS_NUM);
+        return;
+    }
+    m_interpreted_value = std::make_shared<env_var_t>("", expr_t_e::IS_NIL);
+}
+void interpreter_t::visitVariableExpr (variable_t& expr) {
+    auto varval = lookupVariable (expr.m_name, &expr);
+    m_interpreted_value = varval;
+}
+
+void interpreter_t::visitBlockStmt (block_stmt_t& stmt) {
+    // DEBUG OUTPUT
+    if (CLOX_DEBUG_OUTPUT) {
+        std::cout << "Block Statement {" << std::endl;
+        std::cout << std::endl << "}" << std::endl;    
+    }
+    executeBlock (stmt.m_statements, std::make_shared<Environment> (m_environment));
+}
+void interpreter_t::visitClassStmt (class_stmt_t& stmt) {
+    // DEBUG OUTPUT
+    if (CLOX_DEBUG_OUTPUT) {
+        std::cout << "Class Statement {" << std::endl;
+        std::cout << std::endl << "}" << std::endl;
+    }
+    env_var_t_ptr superclass = nullptr;
+    if (stmt.m_superclass != nullptr) {
+        superclass = evaluate (stmt.m_superclass);
+        if (typeid(*superclass) != typeid(lox_class)) {
+            throw RuntimeError (stmt.m_superclass->m_name, "Superclass must be a class.");
+        }
+    }
+    m_environment->define (stmt.m_name.m_lexeme, nullptr);
+
+    if (stmt.m_superclass != nullptr) {
+        m_environment = std::make_shared<Environment> (m_environment);
+        m_environment->define ("super", superclass);
+    }
+
+    std::map<std::string, std::shared_ptr<lox_function>> methods;
+    for (auto method: stmt.m_methods) {
+        std::shared_ptr<lox_function> f = std::make_shared<lox_function>(method, m_environment, method->m_name.m_lexeme == "init");
+        methods.insert ({method->m_name.m_lexeme, f});
+    }
+
+    std::shared_ptr<lox_class> klass = std::make_shared<lox_class>(stmt.m_name.m_lexeme, dynamic_cast<lox_class*>(&*superclass), methods);
+
+    if (stmt.m_superclass != nullptr) {
+        m_environment = m_environment->m_enclosing;
+    }
+    m_environment->assign (stmt.m_name, klass);
+    // Hack to make sure we can have instance names equal class names
+    token_t shadow_token = stmt.m_name;
+    shadow_token.m_lexeme = "klass_"+stmt.m_name.m_lexeme;
+    m_environment->define (shadow_token.m_lexeme, klass);
+    m_environment->assign (shadow_token, klass);
+}
+
+
+void interpreter_t::visitExpressionStmt (expr_stmt_t& stmt) {
+    // DEBUG OUTPUT
+    if (CLOX_DEBUG_OUTPUT) {
+        std::cout << "Expression Statement {" << std::endl;
+        clox::AstPrinter astp;
+        astp.print_ast (stmt.m_expr);
+        std::cout << std::endl << "}" << std::endl;
+    }
+
+    evaluate (stmt.m_expr);
+    return;
+}
+void interpreter_t::visitFunctionStmt (function_stmt_t& stmt) {
+    // DEBUG OUTPUT
+    if (CLOX_DEBUG_OUTPUT) {
+        std::cout << "Function Statement {" << std::endl;
+        std::cout << std::endl << "}" << std::endl;
+    }
+
+    std::shared_ptr<lox_function> function = std::make_shared<lox_function>(std::make_shared<function_stmt_t>(stmt), m_environment, false);
+    m_environment->define (stmt.m_name.m_lexeme, function);
+}
+void interpreter_t::visitIfStmt (if_stmt_t& stmt) {
+    // DEBUG OUTPUT
+    if (CLOX_DEBUG_OUTPUT) {
+        std::cout << "If Statement {" << std::endl;
+        std::cout << std::endl << "}" << std::endl;
+    }
+
+    if (isTruthy (evaluate (stmt.m_condition))) {
+        execute (stmt.m_then_branch);
+    } else if (stmt.m_else_branch != nullptr) {
+        execute (stmt.m_else_branch);
+    }
+}
+
+void interpreter_t::visitPrintStmt (print_stmt_t& stmt) {
+    // DEBUG OUTPUT
+    if (CLOX_DEBUG_OUTPUT) {
+        std::cout << "Print Statement {" << std::endl;
+        clox::AstPrinter astp;
+        astp.print_ast (stmt.m_expr);
+        std::cout << std::endl << "}" << std::endl;
+    }
+
+    auto value = evaluate (stmt.m_expr);
+    // void interpreter_t::visitVariableExpr (variable_t& expr) {
+    //     auto varval = m_environment->get (expr.m_name);
+    //     auto varval = m_environment->get (expr.m_name);
+    // auto varval = m_environment->get (expr.m_name);
+    if (value->type == expr_t_e::IS_CALLABLE) {
+        lox_function* fun = dynamic_cast<lox_function*>(&*value);
+        std::cout << "<fn " << fun->m_declaration->m_name.m_lexeme << ">";
+    } else {
+        std::cout << value->value << std::endl;
+    }
+}
+
+void interpreter_t::visitReturnStmt (return_stmt_t& stmt) {
+    // DEBUG OUTPUT
+    if (CLOX_DEBUG_OUTPUT) {
+        std::cout << "Return Statement {" << std::endl;
+        std::cout << std::endl << "}" << std::endl;
+    }
+    env_var_t_ptr value = std::make_shared<env_var_t>();
+    if (stmt.m_value != nullptr) {
+        value = evaluate (stmt.m_value);
+    }
+    throw ReturnExc (value);
+}
+void interpreter_t::visitVarStmt (var_stmt_t& stmt) {
+    // DEBUG OUTPUT
+    if (CLOX_DEBUG_OUTPUT) {
+        std::cout << "Var Statement. Init " << stmt.m_name.m_lexeme << " to {" << std::endl;
+        clox::AstPrinter astp;
+        astp.print_ast (stmt.m_initializer);
+        std::cout << std::endl << "}" << std::endl;
+    }
+
+    env_var_t_ptr value = std::make_shared<env_var_t>();
+    if (stmt.m_initializer != nullptr) {
+      value = evaluate (stmt.m_initializer);
+    }
+
+    m_environment->define (stmt.m_name.m_lexeme, value);
+}
+
+void interpreter_t::visitWhileStmt (while_stmt_t& stmt) {
+    // DEBUG OUTPUT
+    if (CLOX_DEBUG_OUTPUT) {
+        std::cout << "While Statement {" << std::endl;
+        std::cout << std::endl << "}" << std::endl;
+    }
+
+    while (isTruthy (evaluate(stmt.m_condition))) {
+        execute (stmt.m_body);
+    }
+}
+
+void interpreter_t::execute (stmt_t_ptr stmt) {
+    stmt->accept (this);
+}
+
+void interpreter_t::executeBlock (std::vector<stmt_t_ptr> statements, std::shared_ptr<Environment> env) {
+    std::shared_ptr<Environment> previous = m_environment;
+    try {
+        m_environment = env;
+
+        // std::cout << "Execute block in environment nestlevel " << m_environment->m_nestlevel << std::endl;
+        for (auto s : statements) {
+            execute(s);
+        }
+    } catch ( ... ) {
+        m_environment = previous;
         throw;
     }
-    _interpreter->_env = previous;
+    m_environment = previous;
 }
 
-void StatementInterpreter::operator()(const syntax::BlockStatement& statement) {
-    executeBlock(statement.statements, std::make_shared<Environment>(_interpreter->_env));
+bool interpreter_t::isTruthy (const env_var_t_ptr& expr) {
+    if (expr->type == expr_t_e::IS_NIL) return false;
+    if (expr->type == expr_t_e::IS_BOOL) return (expr->value == "true");
+    return true;
 }
 
-void Interpreter::executeBlock(const std::list<std::shared_ptr<syntax::Statement>>& statements, std::shared_ptr<Environment> env) {
-    StatementInterpreter{this}.executeBlock(statements, env);
-}
-
-void Interpreter::resolve(syntax::Expression* expression, int index) {
-    _locals[expression] = index;
-}
-
-Object Interpreter::lookUpVariable(const Token& name, syntax::Expression* expr) {
-    auto it = _locals.find(expr);
-    if (it != _locals.end()) {
-        return _env->getAt(it->second, name.lexeme);
-    } else {
-        return _globals->get(name);
+void interpreter_t::checkNumberOperand (const token_t& op, expr_t_e e1) {
+    if (e1 != expr_t_e::IS_NUM) {
+        throw RuntimeError (op, "Operand must be a number.");
     }
 }
 
-void Interpreter::interpret(const std::vector<std::shared_ptr<syntax::Statement>>& statements) {
-    try {
-        for (const auto& statement : statements) {
-            if (statement != nullptr) {
-                std::visit(StatementInterpreter{this}, *statement);
-            }
-        }
-    } catch (RuntimeError error) {
-        errors::runtimeError(error);
+void interpreter_t::checkNumberOperands (const token_t& op, expr_t_e e1, expr_t_e e2) {
+    if ((e1 != expr_t_e::IS_NUM) || (e2 != expr_t_e::IS_NUM)) {
+        throw RuntimeError (op, "Operands must be numbers.");
     }
 }
 
-} // namespace eval
+env_var_t_ptr interpreter_t::lookupVariable (token_t name, expr_t* expr) {
+    // std::cout << "DBG Looking up [" << expr << "] (" << static_cast<int>(expr->m_expr_type) << ") in local scope." << std::endl;
+    auto locals_expr = m_locals.find (expr);
+    if (locals_expr != m_locals.end()) {
+        size_t distance = locals_expr->second;
+        // std::cout << "DBG lookup var [" << name.m_lexeme << "] at distance " << distance << "." << std::endl;
+        return m_environment->getAt (distance, name);
+    }
+    // std::cout << "DBG fallback lookup var [" << name.m_lexeme << "]." << std::endl;
+    return m_environment->get (name);
+}
+
+} // namespace clox

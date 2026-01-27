@@ -4,10 +4,6 @@ project(codecrafters-interpreter)
 
 set(CMAKE_CXX_STANDARD 23) # Enable the C++23 standard
 
-file(GLOB_RECURSE SOURCE_FILES src/*.cpp src/*.hpp)
+file(GLOB_RECURSE SOURCE_FILES src/*.cpp src/*.hpp src/expressions/*.h)
 
 add_executable(interpreter ${SOURCE_FILES})
-
-file(GLOB_RECURSE TOOLS_FILES tools/*.cpp tools/*.hpp)
-
-add_executable(generate ${TOOLS_FILES})
