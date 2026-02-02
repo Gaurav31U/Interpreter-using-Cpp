@@ -3,15 +3,13 @@
 #include "expressions/visitor.h"
 #include <string>
 #include "expressions/expr.h"
-#include "token.h"
 
 namespace clox {
-class AstPrinter : public expr_t::visitor_t, public stmt_t::visitor_t
+class AstPrinter : protected expr_t::visitor_t, public stmt_t::visitor_t
 {
 public:
     void print_ast (expr_t_ptr expr);
     void print_ast (stmt_t_ptr stmt);
-    void print_ast (token_t token);
     void print_ast (statement_list_t program);
     virtual void visitBaseExpr (expr_t& expr) override;
     virtual void visitAssignExpr (assign_t& expr) override;
@@ -36,11 +34,6 @@ public:
     virtual void visitReturnStmt (return_stmt_t& stmt) override;
     virtual void visitVarStmt (var_stmt_t& stmt) override;
     virtual void visitWhileStmt (while_stmt_t& stmt) override;
-
-private:
-    std::string indent();
-private:
-    size_t m_indent = 0;
 };
 
 } // namespace clox

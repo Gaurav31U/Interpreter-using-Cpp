@@ -15,7 +15,7 @@ public:
     {}
     ~get_t() = default;
     virtual void accept (expr_t::visitor_t* visitor) override { return visitor->visitGetExpr (*this);}
-public:
+private:
     expr_t_ptr m_object;
     token_t m_name;
 };

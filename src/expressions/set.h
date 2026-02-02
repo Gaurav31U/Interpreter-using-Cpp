@@ -16,10 +16,10 @@ public:
     {}
     ~set_t() = default;
     virtual void accept (expr_t::visitor_t* visitor) override { return visitor->visitSetExpr (*this);}
-public:
+private:
     expr_t_ptr m_object;
     token_t m_name;
-    expr_t_ptr m_value;
+    expr_t_ptr m_value
 };
 
 } // namespace clox

@@ -56,7 +56,6 @@ private:
     interpreter_t& m_interpreter;
     std::vector<std::map<std::string, bool>> m_scopes;
     FunctionType m_current_function_type = FunctionType::NONE;
-    ClassType m_current_class_type = ClassType::NONE;
 };
 
 } // namespace clox

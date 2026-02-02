@@ -3,13 +3,9 @@
 #include "expressions/assign.h"
 #include "expressions/binary.h"
 #include "expressions/call.h"
-#include "expressions/get.h"
-#include "expressions/grouping.h"
 #include "expressions/literal.h"
 #include "expressions/logical.h"
-#include "expressions/set.h"
-#include "expressions/super.h"
-#include "expressions/this.h"
+#include "expressions/grouping.h"
 #include "expressions/unary.h"
 #include "expressions/variable.h"
 #include "expressions/block_stmt.h"
@@ -72,7 +68,6 @@ void resolver_t::visitCallExpr (call_t& expr) {
 }
 
 void resolver_t::visitGetExpr (get_t& expr) {
-    resolve (expr.m_object);
 }
 
 void resolver_t::visitGroupingExpr (grouping_t& expr) {
@@ -88,30 +83,12 @@ void resolver_t::visitLogicalExpr (logical_t& expr) {
 }
 
 void resolver_t::visitSetExpr (set_t& expr) {
-    resolve (expr.m_value);
-    resolve (expr.m_object);
 }
 
 void resolver_t::visitSuperExpr (super_t& expr) {
-    if (m_current_class_type == ClassType::NONE) {
-        auto errmsg = parse_error (expr.m_keyword, "Can't use 'super' outside of a class.");
-        std::cerr << errmsg << std::endl;
-        throw ParseError();
-    } else if (m_current_class_type != ClassType::SUBCLASS) {
-        auto errmsg = parse_error (expr.m_keyword, "Can't use 'super' in a class with no superclass.");
-        std::cerr << errmsg << std::endl;
-        throw ParseError();
-    }
-    resolveLocal (&expr, expr.m_keyword);
 }
 
 void resolver_t::visitThisExpr (this_t& expr) {
-    if (m_current_class_type == ClassType::NONE) {
-        auto errmsg = parse_error (expr.m_keyword, "Can't use 'this' outside of a class.");
-        std::cerr << errmsg << std::endl;
-        throw ParseError();
-    }
-    resolveLocal (&expr, expr.m_keyword);
 }
 
 void resolver_t::visitUnaryExpr (unary_t& expr) {
@@ -144,42 +121,8 @@ void resolver_t::visitBlockStmt (block_stmt_t& stmt) {
 }
 
 void resolver_t::visitClassStmt (class_stmt_t& stmt) {
-    auto t_enclosing_class = m_current_class_type;
-    m_current_class_type = ClassType::CLASS;
     declare (stmt.m_name);
     define (stmt.m_name);
-    if (stmt.m_superclass != nullptr) {
-        if (stmt.m_name.m_lexeme == stmt.m_superclass->m_name.m_lexeme) {
-            auto errmsg = parse_error (stmt.m_superclass->m_name, "A class can't inherit from itself.");
-            std::cerr << errmsg << std::endl;
-            throw ParseError();
-        }
-        m_current_class_type = ClassType::SUBCLASS;
-        resolve (stmt.m_superclass);
-    }
-    if (stmt.m_superclass != nullptr) {
-        beginScope();
-        if (!m_scopes.empty()) {
-            auto& t_scope = m_scopes.back();
-            t_scope.insert ({"super", true});
-        }
-    }
-    beginScope();
-    if (!m_scopes.empty()) {
-        auto& t_scope = m_scopes.back();
-        t_scope.insert ({"this", true});
-    }
-
-    for (auto& f: stmt.m_methods) {
-        FunctionType decl = FunctionType::METHOD;
-        if (f->m_name.m_lexeme == "init") decl = FunctionType::INITIALIZER;
-        resolveFunction (*f, decl);
-    }
-    endScope();
-    if (stmt.m_superclass != nullptr) {
-        endScope();
-    }
-    m_current_class_type = t_enclosing_class;
 }
 
 void resolver_t::visitExpressionStmt (expr_stmt_t& stmt) {
@@ -209,11 +152,6 @@ void resolver_t::visitReturnStmt (return_stmt_t& stmt) {
         throw ParseError();
     }
     if (stmt.m_value != nullptr) {
-        if (m_current_function_type == FunctionType::INITIALIZER) {
-            auto errmsg = parse_error (stmt.m_keyword, "Can't return a value from an initializer.");
-            std::cerr << errmsg << std::endl;
-            throw ParseError();    
-        }
         resolve (stmt.m_value);
     }
 }
@@ -264,7 +202,6 @@ void resolver_t::define (const token_t& name) {
 }
 
 void resolver_t::resolveLocal (expr_t* expr, token_t name) {
-    // std::cout << "DBG resolving local [" << name.m_lexeme << "]" << std::endl;
     for (int i = m_scopes.size() -1; i >= 0; i--) {
         if (m_scopes[i].find (name.m_lexeme) != m_scopes[i].end()) {
             // std::cout << "DBG resolving local [" << name.m_lexeme << "] at distance " << m_scopes.size() - 1 - i << "(" << m_scopes.size() << ")" << std::endl;

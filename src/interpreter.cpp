@@ -3,13 +3,9 @@
 #include "expressions/assign.h"
 #include "expressions/binary.h"
 #include "expressions/call.h"
-#include "expressions/get.h"
-#include "expressions/grouping.h"
 #include "expressions/literal.h"
 #include "expressions/logical.h"
-#include "expressions/set.h"
-#include "expressions/super.h"
-#include "expressions/this.h"
+#include "expressions/grouping.h"
 #include "expressions/unary.h"
 #include "expressions/variable.h"
 #include "expressions/block_stmt.h"
@@ -26,7 +22,6 @@
 #include "astprinter.h"
 #include "lox_function.h"
 #include "lox_class.h"
-#include "lox_instance.h"
 
 namespace clox {
 
@@ -36,9 +31,6 @@ interpreter_t::interpreter_t ()
     m_environment = m_globals;
     m_clock_fct = std::make_shared<clock_fct>();
     m_globals->define ("clock", m_clock_fct);
-    m_dump_fct = std::make_shared<dump_fct>();
-    m_globals->define ("dump", m_dump_fct);
-
 }
 
 std::string interpreter_t::interpret (statement_list_t program)
@@ -141,7 +133,6 @@ void interpreter_t::visitBinaryExpr (binary_t& expr) {
 
 void interpreter_t::visitCallExpr (call_t& expr) {
     env_var_t_ptr callee = evaluate (expr.m_callee);
-    // std::cout << "Interpreter: visit call " << static_cast<int>(expr.m_callee->m_expr_type) << " - " << static_cast<int>(callee->type) << std::endl;
 
     std::vector<env_var_t_ptr> arguments;
     for (auto e: expr.m_arguments) {
@@ -149,17 +140,8 @@ void interpreter_t::visitCallExpr (call_t& expr) {
     }
 
     // LoxCallable function = (LoxCallable)callee;
-    if ((callee->type != expr_t_e::IS_CALLABLE) && (callee->type != expr_t_e::IS_CLASS)) {
-        // std::cout << "cant call non-functions and non-classes " << static_cast<int>(callee->type) << std::endl;
-        std::string klassname = "klass_" + callee->value;
-        auto callee2 = m_environment->get (token_t{token_type_e::CLASS_TOKEN, klassname, klassname, 0});
-        if ((callee2->type != expr_t_e::IS_CALLABLE) && (callee2->type != expr_t_e::IS_CLASS)) {
-            throw RuntimeError(expr.m_paren, "Can only call functions and classes, but is " + std::to_string(static_cast<int>(callee->type)) + " - " + callee->value);
-        }
-        else {
-            callee = callee2;
-        }
-        
+    if (callee->type != expr_t_e::IS_CALLABLE) {
+        throw RuntimeError(expr.m_paren, "Can only call functions and classes.");
     }
     LoxCallable* callee_cast = dynamic_cast<LoxCallable*>(&*callee);
     if (arguments.size() != callee_cast->arity()) {
@@ -167,21 +149,10 @@ void interpreter_t::visitCallExpr (call_t& expr) {
             std::to_string(callee_cast->arity()) + " arguments but got " +
             std::to_string(arguments.size()) + ".");
     }
-    // std::cout << "Interpreter: going to call " << callee_cast->value << std::endl;
     m_interpreted_value = callee_cast->call (this, arguments);
 }
 
 void interpreter_t::visitGetExpr (get_t& expr) {
-    auto object = evaluate (expr.m_object);
-    if (typeid(*object) == typeid(lox_instance)) {
-        // std::cout << " Get expr: [" << object->value << "] is of type lox_instance" << std::endl;
-        auto inst = dynamic_cast<lox_instance&>(*object);
-        m_interpreted_value = inst.get (expr.m_name);
-    }
-    else {
-        // std::cout << " Get expr: [" << object->value << "] is NOT of type lox_instance" << std::endl;
-        throw RuntimeError(expr.m_name, "Only instances have properties.");
-    }
 }
 
 void interpreter_t::visitGroupingExpr (grouping_t& expr) {
@@ -216,46 +187,11 @@ void interpreter_t::visitLogicalExpr (logical_t& expr) {
 }
 
 void interpreter_t::visitSetExpr (set_t& expr) {
-    // std::cout << "Interpreter going to set " << expr.m_name.m_lexeme << " on instance" << std::endl;
-    auto object = evaluate (expr.m_object);
-    // std::cout << "instance [" << &(*object) << "]" << std::endl;
-    if (typeid(*object) != typeid(lox_instance)) {
-        throw RuntimeError (expr.m_name, "Only instances have fields.");
-    }
-    auto value = evaluate (expr.m_value);
-    auto inst = dynamic_cast<lox_instance*>(&*object);
-    // std::cout << "Interpreter setting " << expr.m_name.m_lexeme << " on instance [" << &inst << "]" << std::endl;
-    // inst->print_fields();
-    inst->set (expr.m_name, value);
-    m_interpreted_value = value;
 }
-
 void interpreter_t::visitSuperExpr (super_t& expr) {
-    // std::cout << "Interpreter visit super." << std::endl;
-    // expr.accept (&m_ast_printer);
-    auto locals_expr = m_locals.find (&expr);
-    if (locals_expr != m_locals.end()) {
-        size_t distance = locals_expr->second;
-        auto env_sup = m_environment->getAt (distance, token_t {token_type_e::SUPER_TOKEN, "super", "super", 0});
-        // std::cout << "env_sup " << env_sup->value << std::endl;
-        auto superclass = dynamic_cast<lox_class*>(&*env_sup);
-        auto obj_this = m_environment->getAt (distance-1, token_t {token_type_e::THIS_TOKEN, "this", "this", 0});
-        // std::cout << "obj_this " << obj_this->value << std::endl;
-        auto obj = dynamic_cast<lox_instance*>(&*obj_this);
-
-        auto method = superclass->findMethod (expr.m_method.m_lexeme);
-        if (method == nullptr) {
-            throw RuntimeError (expr.m_method, "Undefined property '" + expr.m_method.m_lexeme + "'.");
-        }
-        m_interpreted_value = method->bind(std::make_shared<lox_instance>(*obj));
-    }
 }
-
 void interpreter_t::visitThisExpr (this_t& expr) {
-    m_interpreted_value = lookupVariable (expr.m_keyword, &expr);
-    m_interpreted_value->type = expr_t_e::IS_THIS;
 }
-
 void interpreter_t::visitUnaryExpr (unary_t& expr) {
     env_var_t_ptr right = evaluate (expr.m_right);
     switch (expr.m_operator.m_type) {
@@ -292,37 +228,9 @@ void interpreter_t::visitClassStmt (class_stmt_t& stmt) {
         std::cout << "Class Statement {" << std::endl;
         std::cout << std::endl << "}" << std::endl;
     }
-    env_var_t_ptr superclass = nullptr;
-    if (stmt.m_superclass != nullptr) {
-        superclass = evaluate (stmt.m_superclass);
-        if (typeid(*superclass) != typeid(lox_class)) {
-            throw RuntimeError (stmt.m_superclass->m_name, "Superclass must be a class.");
-        }
-    }
     m_environment->define (stmt.m_name.m_lexeme, nullptr);
-
-    if (stmt.m_superclass != nullptr) {
-        m_environment = std::make_shared<Environment> (m_environment);
-        m_environment->define ("super", superclass);
-    }
-
-    std::map<std::string, std::shared_ptr<lox_function>> methods;
-    for (auto method: stmt.m_methods) {
-        std::shared_ptr<lox_function> f = std::make_shared<lox_function>(method, m_environment, method->m_name.m_lexeme == "init");
-        methods.insert ({method->m_name.m_lexeme, f});
-    }
-
-    std::shared_ptr<lox_class> klass = std::make_shared<lox_class>(stmt.m_name.m_lexeme, dynamic_cast<lox_class*>(&*superclass), methods);
-
-    if (stmt.m_superclass != nullptr) {
-        m_environment = m_environment->m_enclosing;
-    }
+    std::shared_ptr<lox_class> klass = std::make_shared<lox_class>(stmt.m_name.m_lexeme);
     m_environment->assign (stmt.m_name, klass);
-    // Hack to make sure we can have instance names equal class names
-    token_t shadow_token = stmt.m_name;
-    shadow_token.m_lexeme = "klass_"+stmt.m_name.m_lexeme;
-    m_environment->define (shadow_token.m_lexeme, klass);
-    m_environment->assign (shadow_token, klass);
 }
 
 
@@ -345,7 +253,7 @@ void interpreter_t::visitFunctionStmt (function_stmt_t& stmt) {
         std::cout << std::endl << "}" << std::endl;
     }
 
-    std::shared_ptr<lox_function> function = std::make_shared<lox_function>(std::make_shared<function_stmt_t>(stmt), m_environment, false);
+    std::shared_ptr<lox_function> function = std::make_shared<lox_function>(stmt, m_environment);
     m_environment->define (stmt.m_name.m_lexeme, function);
 }
 void interpreter_t::visitIfStmt (if_stmt_t& stmt) {
@@ -378,7 +286,7 @@ void interpreter_t::visitPrintStmt (print_stmt_t& stmt) {
     // auto varval = m_environment->get (expr.m_name);
     if (value->type == expr_t_e::IS_CALLABLE) {
         lox_function* fun = dynamic_cast<lox_function*>(&*value);
-        std::cout << "<fn " << fun->m_declaration->m_name.m_lexeme << ">";
+        std::cout << "<fn " << fun->m_declaration.m_name.m_lexeme << ">";
     } else {
         std::cout << value->value << std::endl;
     }

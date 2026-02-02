@@ -163,9 +163,7 @@ constexpr bool CLOX_ENV_DEBUG_OUTPUT = false;
         IS_NUM,
         IS_BOOL,
         IS_CALLABLE,
-        IS_CLASS,
-        IS_INSTANCE,
-        IS_THIS
+        IS_CLASS
     };
 
     class env_var_t {
@@ -188,8 +186,6 @@ constexpr bool CLOX_ENV_DEBUG_OUTPUT = false;
     public:
         LoxCallable (void)
           : env_var_t() {}
-        LoxCallable (std::string val, expr_t_e typ)
-          : env_var_t (val, typ) {}
         // virtual int arity (void) {return 0;};
         // virtual env_var_t_ptr call (interpreter_t* interpreter, std::vector<env_var_t> arguments) {return {std::make_shared<env_var_t>()};};
         virtual int arity (void) = 0;
@@ -198,15 +194,6 @@ constexpr bool CLOX_ENV_DEBUG_OUTPUT = false;
 
     enum class FunctionType {
         NONE,
-        FUNCTION,
-        INITIALIZER,
-        METHOD
+        FUNCTION
     };
-
-    enum class ClassType {
-        NONE,
-        CLASS,
-        SUBCLASS
-    };
-
 } // namespace clox

@@ -7,7 +7,6 @@
 #include "expressions/stmt.h"
 #include "token.h"
 #include "environment.h"
-#include "astprinter.h"
 
 namespace clox {
 class interpreter_t : public expr_t::visitor_t, public stmt_t::visitor_t
@@ -45,9 +44,6 @@ public:
     virtual void visitWhileStmt (while_stmt_t& stmt) override;
     void executeBlock (std::vector<stmt_t_ptr> statements, std::shared_ptr<Environment> env);
 
-public:
-    std::shared_ptr<Environment> m_environment;
-
 private:
     void execute (stmt_t_ptr stmt);
     bool isTruthy (const env_var_t_ptr& expr);
@@ -57,11 +53,10 @@ private:
     
 private:
     env_var_t_ptr m_interpreted_value;
+    std::shared_ptr<Environment> m_environment;
     std::shared_ptr<Environment> m_globals;
     std::shared_ptr<clock_fct> m_clock_fct;
-    std::shared_ptr<dump_fct> m_dump_fct;
     std::map<expr_t*, size_t> m_locals;
-    AstPrinter m_ast_printer;
 };
 
 } // namespace clox

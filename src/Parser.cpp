@@ -5,14 +5,10 @@
 #include "expressions/assign.h"
 #include "expressions/binary.h"
 #include "expressions/call.h"
-#include "expressions/get.h"
-#include "expressions/grouping.h"
+#include "expressions/unary.h"
 #include "expressions/literal.h"
 #include "expressions/logical.h"
-#include "expressions/set.h"
-#include "expressions/super.h"
-#include "expressions/this.h"
-#include "expressions/unary.h"
+#include "expressions/grouping.h"
 #include "expressions/variable.h"
 #include "expressions/block_stmt.h"
 #include "expressions/class_stmt.h"
@@ -147,18 +143,13 @@ namespace clox {
 
     stmt_t_ptr parser_t::parse_class_declaration() {
         token_t name = consume (token_type_e::IDENTIFIER, "Expect class name.");
-        std::shared_ptr<variable_t> superclass = nullptr;
-        if (match ({token_type_e::LESS})) {
-            consume (token_type_e::IDENTIFIER, "Expect superclass name.");
-            superclass = std::make_shared<variable_t>(previous());
-        }
         consume (token_type_e::LEFT_BRACE, "Expect '{' before class body.");
         std::vector<function_stmt_ptr> methods;
         while (!check (token_type_e::RIGHT_BRACE) && !isAtEnd()) {
             methods.emplace_back (parse_function("method"));
         }
         consume (token_type_e::RIGHT_BRACE, "Expect '}' after class body.");
-        return std::make_shared<class_stmt_t>(name, superclass, methods);
+        return std::make_shared<class_stmt_t>(name, methods);
     }
 
     stmt_t_ptr parser_t::parse_var_declaration() {
@@ -274,7 +265,7 @@ namespace clox {
 
     stmt_t_ptr parser_t::parse_return_statement() {
         token_t keyword = previous();
-        expr_t_ptr value = nullptr; //std::make_shared<literal_t>("nil", expr_t_e::IS_NIL);
+        expr_t_ptr value = std::make_shared<literal_t>("nil", expr_t_e::IS_NIL);
         if (!check (token_type_e::SEMICOLON)) {
             value = parse_expression();
         }
@@ -293,15 +284,10 @@ namespace clox {
             token_t equals = previous();
             expr_t_ptr value = parse_assignment();
             bool expr_is_var_expr = (typeid(*expr) == typeid(variable_t));
-            bool expr_is_get_expr = (typeid(*expr) == typeid(get_t));
             if (expr_is_var_expr) {
                 auto evp = dynamic_cast<variable_t*>(&*expr);
                 token_t name = evp->m_name;
                 return std::make_shared<assign_t>(name, value);
-            }
-            if (expr_is_get_expr) {
-                auto egp = dynamic_cast<get_t*>(&*expr);
-                return std::make_shared<set_t>(egp->m_object, egp->m_name, value);
             }
             std::string errmsg = parse_error (equals, "Invalid assignment target.");
             std::cerr << errmsg << std::endl;
@@ -378,10 +364,6 @@ namespace clox {
             if (match ({token_type_e::LEFT_PAREN})) {
                 expr = finish_call(expr);
             }
-            else if (match ({token_type_e::DOT})) {
-                token_t name = consume (token_type_e::IDENTIFIER, "Expect property name after '.'.");
-                expr = std::make_shared<get_t>(expr, name);
-            }
             else {
                 break;
             }
@@ -407,14 +389,6 @@ namespace clox {
 
             return std::make_shared<literal_t> (double_as_string, expr_t_e::IS_NUM);
         }
-        if (match ({token_type_e::SUPER_TOKEN})) {
-            token_t keyword = previous();
-            consume (token_type_e::DOT, "Expect '.' after 'super'.");
-            auto method = consume (token_type_e::IDENTIFIER, "Expect superclass method name.");
-            // std::cout << "Creating super token with keyword " << keyword.m_lexeme << " and call " << method.m_lexeme << std::endl;
-            return std::make_shared<super_t>(keyword, method);
-        }
-        if (match ({token_type_e::THIS_TOKEN})) return std::make_shared<this_t>(previous());
         if (match ({token_type_e::IDENTIFIER})) return std::make_shared<variable_t>(previous());
         if (match({token_type_e::LEFT_PAREN})) {
             expr_t_ptr expr = parse_expression();

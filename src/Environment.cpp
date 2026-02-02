@@ -1,7 +1,5 @@
 #include "environment.h"
 #include "exception.h"
-#include "lox_instance.h"
-#include "lox_class.h"
 
 namespace clox {
 
@@ -33,7 +31,6 @@ void Environment::define (const std::string& name, env_var_t_ptr var) {
 
     m_var_list.insert ({name, var});
     if (CLOX_ENV_DEBUG_OUTPUT) std::cout << "Define [" << name << "] in environment nestlevel " << m_nestlevel << "." << std::endl;
-    if (CLOX_ENV_DEBUG_OUTPUT) std::cout << "Puts address [" << &(*(var)) << "]." << std::endl;
 }
 
 void Environment::assign (const token_t& name, env_var_t_ptr var) {
@@ -61,7 +58,6 @@ env_var_t_ptr Environment::get (token_t name) {
     auto it = m_var_list.find (name.m_lexeme);
     if (it != m_var_list.end()) {
         if (CLOX_ENV_DEBUG_OUTPUT) std::cout << "Get [" << name.m_lexeme << "] from environment nestlevel " << m_nestlevel << "." << std::endl;
-        if (CLOX_ENV_DEBUG_OUTPUT) std::cout << "Returns address [" << &(*(it->second)) << "]." << std::endl;
         return it->second;
     }
 
@@ -81,31 +77,6 @@ Environment* Environment::ancestor (size_t distance) {
         retval = &*retval->m_enclosing;
     }
     return retval;
-}
-
-void Environment::dump() {
-    std::cout << "Environment dump (" << m_nestlevel << ")" << std::endl;
-    for (auto& v: m_var_list) {
-        std::cout << "\t" << v.first << "(" << ")" << std::endl;
-        // if (typeid(*(v.second)) == typeid(lox_instance)) {
-        //     std::cout << "class instance)";
-        //     lox_instance* c = dynamic_cast<lox_instance*>(&*v.second);
-        //     if (c->m_klass != nullptr) {
-        //         lox_class* k = c->m_klass;
-        //         std::cout << ": " << c->m_klass->m_name << std::endl;
-        //         // for (auto& m: c->m_klass->m_methods) {
-        //         //     std::cout << "\t\t" << m.first << std::endl;
-        //         // }
-        //     }
-        // }
-        // else {
-        //     std::cout << ")" << std::endl;
-        // }
-    }
-    std::cout << "End Environment" << std::endl;
-    if (m_enclosing != nullptr) {
-        m_enclosing->dump();
-    }
 }
 
 } // namespace clox

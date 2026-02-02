@@ -14,7 +14,7 @@ public:
     {}
     ~this_t() = default;
     virtual void accept (expr_t::visitor_t* visitor) override { return visitor->visitThisExpr (*this);}
-public:
+private:
     token_t m_keyword;
 };
 

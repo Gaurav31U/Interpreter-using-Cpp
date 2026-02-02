@@ -20,12 +20,11 @@ public:
     env_var_t_ptr get (token_t name);
     env_var_t_ptr getAt (size_t distance, token_t name);
     Environment* ancestor (size_t distance);
-    void dump (void);
 public:
     std::size_t m_nestlevel = 0;
-    std::shared_ptr<Environment> m_enclosing = nullptr;
 private:
     std::map<std::string, env_var_t_ptr> m_var_list;
+    std::shared_ptr<Environment> m_enclosing = nullptr;
     
 };
 

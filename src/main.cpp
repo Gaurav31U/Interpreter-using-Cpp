@@ -167,40 +167,6 @@ int main(int argc, char *argv[]) {
                 return static_cast<int>(t_last_error);
             }
         }
-    } else if (command == "dump") {
-        std::string file_contents = read_file_contents(argv[2]);
-        clox::scanner_t t_scanner (file_contents);
-        clox::tokenlist_t t_tokens = t_scanner.scanTokens();
-        t_last_error = t_scanner.getLastError();
-        if (t_last_error == clox::error_code_t::OK)
-        {
-            clox::statement_list_t program;
-            try {
-                // DEBUG SYNTAX OUTPUT
-                // for (const auto& token: t_tokens) {
-                //     std::string tokenrep = token.toString();
-                //     std::cout << tokenrep << std::endl;
-                // }
-
-                clox::parser_t t_parser (t_tokens);
-                program = t_parser.parse();
-                t_last_error = t_parser.getLastError();
-                if (t_last_error != clox::error_code_t::OK) {
-                    return static_cast<int>(t_last_error);
-                }
-                
-                // DEBUG AST OUTPUT
-                clox::AstPrinter astp;
-                astp.print_ast (program);
-                std::cout << std::endl;
-            }
-            catch (clox::RuntimeError& e) {
-                std::cerr << e.m_message << "\n[line " << e.m_token.m_line << "]" << std::endl;
-                t_last_error = clox::error_code_t::COMPILE_ERROR;
-                return static_cast<int>(t_last_error);
-            }
-
-        }
     } else {
         std::cerr << "Unknown command: " << command << std::endl;
         return static_cast<int>(clox::error_code_t::UNKNOWN_COMMAND);
